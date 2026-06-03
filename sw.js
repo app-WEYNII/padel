@@ -1,4 +1,4 @@
-const CACHE_NAME = 'monpadel-v5';
+const CACHE_NAME = 'monpadel-v6';
 const ASSETS = [
   './',
   './index.html',
