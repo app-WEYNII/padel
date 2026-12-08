@@ -67,6 +67,13 @@ main{padding:1rem 1rem calc(6rem + var(--safe-b));max-width:720px;margin:0 auto}
 label.f{display:block;margin:.7rem 0 .3rem;font-weight:600;font-size:.92rem}
 input[type=text],input[type=email],input[type=number],input[type=date],select,textarea{width:100%;background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:.7rem .8rem;min-height:46px}
 textarea{min-height:80px}
+/* Champ date sur iPhone : Safari dessine un contrôle natif qui ignore une partie du style
+   (hauteur, marge interne, largeur minimale) et le décale par rapport aux autres champs. */
+input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width:0;height:calc(1.45em + 1.4rem + 2px);line-height:1.45;text-align:left} /* même hauteur que les autres champs */
+input[type=date]::-webkit-date-and-time-value{text-align:left;margin:0}
+/* Grilles de formulaire : un libellé sur deux lignes ne décale plus son champ par rapport au voisin. */
+.grid2>div{display:flex;flex-direction:column;min-width:0}
+.grid2>div>input,.grid2>div>select{margin-top:auto}
 input[type=range]{width:100%;accent-color:var(--accent)}
 .toggle{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.6rem 0;border-bottom:1px solid var(--line)}
 .toggle:last-child{border-bottom:0}
@@ -113,6 +120,11 @@ details summary{cursor:pointer;font-weight:650;padding:.3rem 0}
 .pl-timer{font-size:4.6rem;font-weight:800;text-align:center;font-variant-numeric:tabular-nums;letter-spacing:1px;margin:.4rem 0}
 .pl-timer.end{color:var(--warn)}
 .pl-name{font-size:1.25rem;font-weight:800;text-align:center}
+.pl-cle{margin:.5rem auto 0;max-width:34rem;text-align:center;font-weight:650;color:var(--accent);line-height:1.35}
+.pl-consignes{margin-top:1rem}
+.fiche-but{font-size:1.05rem;margin:0 0 .5rem}
+.point-cle{font-weight:650;color:var(--accent);margin:0 0 .5rem}
+.fiche-etapes li{margin:.45rem 0}
 .pl-counter{display:grid;grid-template-columns:1fr 1.4fr;gap:.6rem;margin:.6rem 0}
 .pl-btn{border:0;border-radius:22px;min-height:120px;font-size:1.25rem;font-weight:800;cursor:pointer}
 .pl-btn.ko{background:#3a1a1f;color:#ffb0b0}
@@ -672,11 +684,14 @@ function viewBiblio() {
   h += list.map(e => exoCard(e)).join('') || '<div class="empty">Aucun exercice avec ces filtres.</div>';
   return h;
 }
+// Consigne courte d'un exercice (une ligne) : la première correction de la fiche, à garder en tête pendant l'effort.
+function pointCle(e) { return (e && Array.isArray(e.corrections) && e.corrections[0]) || ''; }
 function exoCard(e) {
   const mode = S.exoEtat[e.id];
   return '<a class="card" style="display:block;text-decoration:none;color:inherit;padding:.85rem 1rem" href="#/exo/' + e.id + '"><div class="row between"><b>' + esc(e.nom) + '</b><span class="badge">' + e.duree + ' min</span></div>' +
     '<p class="small muted" style="margin:.25rem 0 0">' + e.comp.map(sk).join(', ') + ' · ' + e.env.map(v => D.ENVS[v].icone).join(' ') + ' · niv. ' + e.niveau[0] + '–' + e.niveau[1] + (e.haut ? ' · frappes hautes' : '') +
-    (mode ? ' · <span class="' + (mode === 'simplifiee' ? 'star' : '') + '">' + (mode === 'simplifiee' ? 'variante simplifiée' : 'version difficile') + '</span>' : '') + '</p></a>';
+    (mode ? ' · <span class="' + (mode === 'simplifiee' ? 'star' : '') + '">' + (mode === 'simplifiee' ? 'variante simplifiée' : 'version difficile') + '</span>' : '') + '</p>' +
+    '<p class="small" style="margin:.35rem 0 0">' + esc(e.objectif) + '</p></a>';
 }
 ROUTES.exo = function (id) {
   const e = exo(id);
@@ -689,12 +704,15 @@ ROUTES.exo = function (id) {
     e.env.map(v => '<span class="badge">' + D.ENVS[v].icone + ' ' + esc(D.ENVS[v].nom) + '</span>').join('') + (e.part > 1 ? '<span class="badge blue">' + e.part + ' joueurs</span>' : '') + (e.haut ? '<span class="badge warn">frappes hautes</span>' : '') + '</div>';
   if (mode === 'simplifiee') h += '<div class="banner simp">Tu es en <b>variante simplifiée</b> : ' + esc(e.simplifiee) + '</div>';
   if (mode === 'progression') h += '<div class="banner prog">Tu es passé à la <b>version difficile</b> : ' + esc(e.progression) + '</div>';
+  // En bref : le but et le point clé, lisibles avant tout le reste.
+  h += '<div class="card hero"><h3>En bref</h3><p class="fiche-but">' + esc(e.objectif) + '</p>' +
+    (pointCle(e) ? '<p class="point-cle">👉 ' + esc(pointCle(e)) + '</p>' : '') +
+    (e.critere ? '<p class="small" style="margin-bottom:0">🎯 <b>Réussi si :</b> ' + esc(e.critere.texte) + '</p>' : '') + '</div>';
   h += schemaSVG(e.schema);
-  h += '<div class="card"><h3>Objectif</h3><p>' + esc(e.objectif) + '</p><h3>Étapes</h3><ol class="steps">' + e.etapes.map(s => '<li>' + esc(s) + '</li>').join('') + '</ol>' +
-    (e.critere ? '<p class="small"><b>Critère de réussite :</b> ' + esc(e.critere.texte) + '</p>' : '') + '</div>';
+  h += '<div class="card"><h3>Comment faire</h3><ol class="steps fiche-etapes">' + e.etapes.map(s => '<li>' + esc(s) + '</li>').join('') + '</ol></div>';
   h += '<div class="card"><h3>Erreurs fréquentes → corrections</h3>' + e.erreurs.map((er, i) => '<p class="small">✗ ' + esc(er) + (e.corrections[i] ? '<br><span style="color:var(--ok)">✓ ' + esc(e.corrections[i]) + '</span>' : '') + '</p>').join('') +
     e.corrections.slice(e.erreurs.length).map(c => '<p class="small" style="color:var(--ok)">✓ ' + esc(c) + '</p>').join('') + '</div>';
-  h += '<div class="card"><p class="small"><b>Sécurité :</b> ' + esc(e.securite) + '</p><p class="small"><b>Plus dur :</b> ' + esc(e.progression) + '</p><p class="small"><b>Plus facile :</b> ' + esc(e.simplifiee) + '</p>' +
+  h += '<div class="card"><h3>Pour aller plus loin</h3><p class="small"><b>Sécurité :</b> ' + esc(e.securite) + '</p><p class="small"><b>Plus dur :</b> ' + esc(e.progression) + '</p><p class="small"><b>Plus facile :</b> ' + esc(e.simplifiee) + '</p>' +
     (e.note ? '<p class="small muted">ℹ️ ' + esc(e.note) + '</p>' : '') + (e.mat.length ? '<p class="small muted">Matériel : ' + e.mat.map(m => esc(D.MATERIEL[m])).join(', ') + '</p>' : '') + '</div>';
   if (hist.length) h += '<div class="card"><h3>Ton historique</h3>' + lineChart(hist, e.mesure) + '</div>';
   if (missing.length) h += '<p class="small" style="color:var(--warn)">Il te faut : ' + missing.map(m => esc(D.MATERIEL[m])).join(', ') + '.</p>';
@@ -715,7 +733,8 @@ ROUTES.seance = function () {
   const roleName = { echauffement: 'Échauffement', physique: 'Physique', principal: 'Exercice', test: 'Test de suivi', retour_calme: 'Retour au calme' };
   h += '<div class="card">' + s.items.map((it, i) => {
     const e = exo(it.exo);
-    return '<a class="list-item" href="#/exo/' + e.id + '"><span class="badge">' + (i + 1) + '</span><div class="grow"><b>' + esc(e.nom) + '</b><div class="tiny muted">' + roleName[it.role] + ' · ' + it.duree + ' min' + (it.mode !== 'normal' ? ' · ' + (it.mode === 'simplifiee' ? 'variante simplifiée' : 'version difficile') : '') + (e.critere ? ' · objectif : ' + esc(e.critere.texte) : '') + '</div></div>›</a>';
+    return '<a class="list-item" href="#/exo/' + e.id + '"><span class="badge">' + (i + 1) + '</span><div class="grow"><b>' + esc(e.nom) + '</b><div class="tiny muted">' + roleName[it.role] + ' · ' + it.duree + ' min' + (it.mode !== 'normal' ? ' · ' + (it.mode === 'simplifiee' ? 'variante simplifiée' : 'version difficile') : '') + (e.critere ? ' · objectif : ' + esc(e.critere.texte) : '') + '</div>' +
+      '<div class="small" style="margin-top:.2rem">' + esc(e.objectif) + '</div></div>›</a>';
   }).join('') + '</div>';
   if (s.notes.length) h += s.notes.map(n => '<p class="small muted">ℹ️ ' + esc(n) + '</p>').join('');
   h += '<button class="btn primary block" data-act="start">▶ Commencer</button>';
@@ -778,10 +797,16 @@ function drawPlayer() {
   let h = '<div class="pl-top"><button class="icon-btn" data-act="pl-quit" aria-label="Quitter">✕</button><div class="grow small muted" style="text-align:center">' + roleName[it.role] + ' · ' + (P.i + 1) + '/' + P.s.items.length + '</div><button class="icon-btn" data-act="pl-fiche" aria-label="Consignes">' + (P.showFiche ? '⏱' : 'ℹ︎') + '</button></div>';
   h += '<div class="progress-dots" style="margin:.6rem 0">' + P.s.items.map((_, k) => '<i class="' + (k <= P.i ? 'on' : '') + '"></i>').join('') + '</div>';
   h += '<div class="pl-name">' + esc(e.nom) + '</div>';
+  // Consigne courte, toujours visible pendant l'effort (sous le nom, avant le minuteur).
+  if (!P.showFiche && pointCle(e)) h += '<p class="pl-cle">👉 ' + esc(pointCle(e)) + '</p>';
   if (it.mode === 'simplifiee') h += '<div class="banner simp">Variante simplifiée : ' + esc(e.simplifiee) + '</div>';
   if (it.mode === 'progression') h += '<div class="banner prog">Version difficile : ' + esc(e.progression) + '</div>';
+  // Consignes complètes : les étapes de la fiche, sans schéma (accessible par ℹ︎).
+  const consignes = '<div class="card pl-consignes"><p class="small" style="margin:0 0 .3rem"><b>But :</b> ' + esc(e.objectif) + '</p><ol class="steps small">' + e.etapes.map(s => '<li>' + esc(s) + '</li>').join('') + '</ol>' +
+    '<p class="tiny muted" style="margin:.3rem 0 0">⚠️ ' + esc(e.securite) + '</p></div>';
   if (P.showFiche) {
-    h += schemaSVG(e.schema) + '<ol class="steps small">' + e.etapes.map(s => '<li>' + esc(s) + '</li>').join('') + '</ol>' + (e.critere ? '<p class="small"><b>Objectif :</b> ' + esc(e.critere.texte) + '</p>' : '') + '<p class="small muted">' + esc(e.securite) + '</p>';
+    h += schemaSVG(e.schema) + (pointCle(e) ? '<p class="pl-cle">👉 ' + esc(pointCle(e)) + '</p>' : '') + consignes + (e.critere ? '<p class="small"><b>Objectif :</b> ' + esc(e.critere.texte) + '</p>' : '') +
+      '<button class="btn block" data-act="pl-fiche">⏱ Revenir au minuteur</button>';
   } else {
     h += '<div id="plTimer" class="pl-timer' + (P.left === 0 ? ' end' : '') + '">' + mmss(P.left) + '</div>';
     if (P.left === 0) h += '<p style="text-align:center" class="small">Temps écoulé. Termine ta série si besoin, puis passe à la suite.</p>';
@@ -797,6 +822,7 @@ function drawPlayer() {
       h += '<div class="big-num" id="plChrono" style="text-align:center;margin:.6rem 0">' + (d.chrono ? d.chrono + ' s' : '0.0 s') + '</div><button class="btn primary block" data-act="pl-chrono">' + (d.chronoStart ? '■ Stop' : '▶ Démarrer le chrono') + '</button>';
     }
     h += '<div class="pl-ctrl"><button class="btn" data-act="pl-play">' + (P.running ? '⏸ Pause' : P.left === 0 ? '↺ Relancer' : '▶ Go') + '</button><button class="btn" data-act="pl-plus">+1 min</button><button class="btn primary" data-act="pl-next">' + (P.i === P.s.items.length - 1 ? 'Terminer' : 'Suivant ›') + '</button></div>';
+    h += consignes; // sous les commandes : les boutons restent à portée de pouce
   }
   $('#player').innerHTML = h;
 }
@@ -1074,7 +1100,10 @@ ROUTES['reglages-jeu'] = function () {
     const etat = a.debut > today ? '<span class="badge">à venir</span>' : !a.fin || a.fin >= today ? '<span class="badge acc">en cours</span>' : '<span class="badge">terminé</span>';
     return '<div class="list-item" style="display:block"><div class="row between"><b class="small">Du ' + esc(fmtJour(a.debut)) + (a.fin ? ' au ' + esc(fmtJour(a.fin)) : ', sans fin') + '</b>' + etat + '</div>' +
       '<p class="tiny muted">' + fmtEur(a.prixMensuel) + ' par mois · ' + (a.seancesIncluses ? a.seancesIncluses + ' séances incluses' : 'illimité') + ' · ' + plur(n, 'séance') + ' jouée' + (n > 1 ? 's' : '') + '</p>' +
-      '<div class="grid2">' + (!a.fin || a.fin >= today ? '<button class="btn sm" data-act="abo-fin" data-id="' + esc(a.id) + '">Terminer</button>' : '<span></span>') + '<button class="btn sm danger" data-act="abo-del" data-id="' + esc(a.id) + '">Supprimer</button></div></div>';
+      // Période terminée : un seul bouton, sur toute la largeur (pas de case vide à gauche).
+      (!a.fin || a.fin >= today
+        ? '<div class="grid2"><button class="btn sm" data-act="abo-fin" data-id="' + esc(a.id) + '">Terminer</button><button class="btn sm danger" data-act="abo-del" data-id="' + esc(a.id) + '">Supprimer</button></div>'
+        : '<button class="btn sm danger block" data-act="abo-del" data-id="' + esc(a.id) + '">Supprimer</button>') + '</div>';
   }).join('') : '<p class="small muted">Aucune période d\'abonnement.</p>') + '</div>';
   h += '<div class="card"><h3>Ajouter une période</h3><div class="grid2"><div><label class="f" for="abD">Début</label><input type="date" id="abD" value="' + today + '"></div><div><label class="f" for="abF">Fin (facultatif)</label><input type="date" id="abF"></div></div>' +
     '<div class="grid2"><div><label class="f" for="abP">Prix mensuel (€)</label><input type="number" id="abP" inputmode="decimal" min="1" step="0.5" placeholder="45"></div><div><label class="f" for="abN">Séances incluses / mois</label><input type="number" id="abN" inputmode="numeric" min="1" step="1" placeholder="illimité"></div></div>' +
