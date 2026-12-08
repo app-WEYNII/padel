@@ -312,4 +312,36 @@ t('verifierAbonnement : chevauchement et valeurs', () => {
   assert.ok(E.verifierAbonnement(s, { debut: '2026-07-01', prixMensuel: 0 }));
   assert.ok(E.verifierAbonnement(s, { debut: '2026-07-01', prixMensuel: 40, seancesIncluses: 2.5 }));
 });
+
+// Import par fusion : ajoute et met à jour, ne supprime rien
+t('fusionnerSauvegarde : ajoute, met à jour, ne supprime rien', () => {
+  const s = E.emptyState();
+  s.sessions = [{ id: 'a', titre: 'A' }, { id: 'b', titre: 'B' }];
+  s.jeu.seances = [{ id: 1, date: '2026-01-01', prix: 10, mode: 'seance' }];
+  s.exoEtat = { x: 'simplifiee' };
+  s.profil = { prenom: 'Luc' };
+  s.migrations = { monpadel: { ids: [1] } };
+  const f = E.emptyState();
+  f.sessions = [{ id: 'b', titre: 'B modifiée' }, { id: 'c', titre: 'C' }];
+  f.jeu.seances = [{ id: 1, date: '2026-01-01', prix: 10, mode: 'seance' }, { id: 2, date: '2026-01-02', prix: 12, mode: 'seance' }];
+  f.exoEtat = { y: 'difficile' };
+  f.profil = null; // absent du fichier : le profil actuel est gardé
+  delete f.reglages; // pas de réglages dans le fichier : les réglages actuels sont gardés
+  s.reglages = { son: false, vibration: true };
+  const r = E.fusionnerSauvegarde(s, f);
+  assert.deepStrictEqual(s.sessions.map(x => x.id + ':' + x.titre), ['a:A', 'b:B modifiée', 'c:C']);
+  assert.deepStrictEqual(s.jeu.seances.map(x => x.id), [1, 2]);
+  assert.deepStrictEqual(s.exoEtat, { x: 'simplifiee', y: 'difficile' });
+  assert.strictEqual(s.profil.prenom, 'Luc');
+  assert.strictEqual(s.reglages.son, false);
+  assert.ok(s.migrations.monpadel);
+  assert.strictEqual(r.ajoutes, 3); // c, séance 2, exo y
+  assert.strictEqual(r.misAJour, 1); // b
+});
+t('fusionnerSauvegarde : un fichier identique ne change rien', () => {
+  const s = E.emptyState(); s.matchs = [{ id: 'm1', score: '6-4' }];
+  const r = E.fusionnerSauvegarde(s, JSON.parse(JSON.stringify(s)));
+  assert.deepStrictEqual(r, { ajoutes: 0, misAJour: 0 });
+  assert.strictEqual(s.matchs.length, 1);
+});
 console.log(pass + ' tests OK');
