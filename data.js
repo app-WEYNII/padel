@@ -1,4 +1,4 @@
-/* Padel Coach — contenu (exercices, programmes, diagnostics, glossaire)
+/* MonPadel — contenu (exercices, programmes, diagnostics, glossaire)
    Ce fichier ne contient que des données : on peut l'enrichir sans toucher au code. */
 (function (root) {
 'use strict';

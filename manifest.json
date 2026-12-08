@@ -1,12 +1,14 @@
 {
-  "name": "MonPadel — Amortissement Raquette",
+  "name": "MonPadel — coach & raquette",
   "short_name": "MonPadel",
-  "description": "Suivi des séances de padel et amortissement de ta raquette",
+  "description": "Coaching padel personnalisé, suivi des séances payées, amortissement de ta raquette et abonnement au club",
+  "lang": "fr",
   "start_url": "./index.html",
+  "scope": "./",
   "display": "standalone",
-  "background_color": "#0a0f1a",
-  "theme_color": "#0a0f1a",
   "orientation": "portrait",
+  "background_color": "#0b1220",
+  "theme_color": "#0b1220",
   "icons": [
     { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }

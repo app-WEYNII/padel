@@ -1,4 +1,4 @@
-/* Padel Coach — moteur de règles (pur, déterministe, testable sous Node).
+/* MonPadel — moteur de règles (pur, déterministe, testable sous Node).
    Aucune fonction ici ne touche au DOM ni au stockage. */
 (function (root) {
 'use strict';
