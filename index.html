@@ -97,7 +97,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .progress-dots{display:flex;gap:4px;margin-bottom:1rem}
 .progress-dots i{flex:1;height:4px;border-radius:4px;background:var(--line)}
 .progress-dots i.on{background:var(--accent)}
-.toast{position:fixed;left:50%;bottom:calc(5.5rem + var(--safe-b));transform:translateX(-50%);background:#22324f;border:1px solid #3a5078;padding:.7rem 1rem;border-radius:14px;z-index:80;max-width:92vw;box-shadow:0 10px 30px rgba(0,0,0,.4);font-size:.92rem}
+.toast{position:fixed;left:50%;bottom:calc(5.5rem + var(--safe-b));transform:translateX(-50%);background:#22324f;border:1px solid #3a5078;padding:.7rem 1rem;border-radius:14px;z-index:80;pointer-events:none;max-width:92vw;box-shadow:0 10px 30px rgba(0,0,0,.4);font-size:.92rem}
 .chat{display:flex;flex-direction:column;gap:.6rem}
 .msg{max-width:88%;padding:.7rem .9rem;border-radius:16px;white-space:pre-wrap}
 .msg.me{align-self:flex-end;background:var(--accent);color:var(--accent-ink);border-bottom-right-radius:4px}
@@ -978,20 +978,24 @@ function carteAbonnement(now) {
   return h + '</div>';
 }
 
-// Fenêtre d'ajout d'une séance payée. Le champ prix disparaît si la date tombe dans un abonnement (quota non atteint).
+// Fenêtre d'ajout d'une séance payée. Le champ prix disparaît si la date tombe dans un abonnement (quota non atteint),
+// sauf si « Payée à part (autre club) » est activé : la séance garde alors son propre prix et n'entre pas dans le partage.
 function seanceModal(init) {
   return new Promise(res => {
-    const f = Object.assign({ date: E.dayKey(new Date()), location: false, prix: S.jeu.config.prixDefaut }, init || {});
+    const f = Object.assign({ date: E.dayKey(new Date()), location: false, prix: S.jeu.config.prixDefaut, aPart: false }, init || {});
     const m = document.createElement('div');
     m.className = 'modal'; m.id = 'seanceModal';
+    const enAbonnement = ms => ms.mode === 'abonnement' && !f.aPart;
     const draw = () => {
       const ms = E.modeSaisie(S, f.date);
       m.innerHTML = '<div class="box" role="dialog" aria-modal="true" aria-labelledby="smT"><h3 id="smT">Séance payée</h3>' +
         '<label class="f" for="smDate">Date</label><input type="date" id="smDate" value="' + esc(f.date) + '">' +
-        (ms.mode === 'abonnement'
+        (ms.mode === 'abonnement' ? '<label class="toggle"><span class="small">🏟️ Payée à part <span class="muted">(autre club)</span></span><span class="sw"><input type="checkbox" id="smPart"' + (f.aPart ? ' checked' : '') + '><span></span></span></label>' : '') +
+        (enAbonnement(ms)
           ? '<p class="banner prog" id="smAbo">🎫 Abonnement : ' + fmtEur(ms.coutSiAjout) + ' par séance ce cycle avec celle-ci (' + (ms.n + 1) + (ms.abo.seancesIncluses ? ' / ' + ms.abo.seancesIncluses : '') + ')</p>'
           : '<label class="f" for="smPrix">Prix de la séance (€)' + (ms.horsForfait ? ' <span class="badge warn">hors forfait</span>' : '') + '</label><input type="number" id="smPrix" inputmode="decimal" min="0" step="0.5" value="' + esc(f.prix) + '">' +
-            (ms.horsForfait ? '<p class="tiny muted">Les ' + ms.abo.seancesIncluses + ' séances incluses de ce cycle sont déjà jouées.</p>' : '')) +
+            (ms.horsForfait ? '<p class="tiny muted">Les ' + ms.abo.seancesIncluses + ' séances incluses de ce cycle sont déjà jouées.</p>' : '') +
+            (ms.mode === 'abonnement' ? '<p class="tiny muted">Hors abonnement : elle ne compte pas dans le partage du prix mensuel.</p>' : '')) +
         '<label class="toggle"><span class="small">🔑 Location de raquette <span class="muted">(pas d\'économie)</span></span><span class="sw"><input type="checkbox" id="smLoc"' + (f.location ? ' checked' : '') + '><span></span></span></label>' +
         '<button class="btn primary" data-sm="ok">Ajouter la séance</button><button class="btn ghost" data-sm="no">Annuler</button></div>';
     };
@@ -1000,6 +1004,7 @@ function seanceModal(init) {
     m.addEventListener('change', e => {
       if (e.target.id === 'smDate' && e.target.value) { f.date = e.target.value; draw(); }
       else if (e.target.id === 'smLoc') f.location = e.target.checked;
+      else if (e.target.id === 'smPart') { f.aPart = e.target.checked; draw(); }
     });
     m.addEventListener('input', e => { if (e.target.id === 'smPrix') f.prix = e.target.value; });
     m.addEventListener('click', e => {
@@ -1009,7 +1014,7 @@ function seanceModal(init) {
       if (b.dataset.sm === 'no') return close(null);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date)) return toast('Choisis une date.');
       const ms = E.modeSaisie(S, f.date);
-      if (ms.mode === 'abonnement') return close({ date: f.date, location: f.location, mode: 'abonnement', abonnementId: ms.abo.id });
+      if (enAbonnement(ms)) return close({ date: f.date, location: f.location, mode: 'abonnement', abonnementId: ms.abo.id });
       const p = num(f.prix);
       if (!(p >= 0)) return toast('Prix invalide.');
       close({ date: f.date, location: f.location, mode: 'seance', prix: p });
