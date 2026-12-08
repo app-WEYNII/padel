@@ -65,7 +65,7 @@ main{padding:1rem 1rem calc(6rem + var(--safe-b));max-width:720px;margin:0 auto}
 .seg a{white-space:nowrap;text-decoration:none;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:.45rem .85rem;font-size:.9rem}
 .seg a.on{color:var(--accent-ink);background:var(--accent);border-color:var(--accent);font-weight:700}
 label.f{display:block;margin:.7rem 0 .3rem;font-weight:600;font-size:.92rem}
-input[type=text],input[type=number],input[type=date],select,textarea{width:100%;background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:.7rem .8rem;min-height:46px}
+input[type=text],input[type=email],input[type=number],input[type=date],select,textarea{width:100%;background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:.7rem .8rem;min-height:46px}
 textarea{min-height:80px}
 input[type=range]{width:100%;accent-color:var(--accent)}
 .toggle{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.6rem 0;border-bottom:1px solid var(--line)}
@@ -139,6 +139,14 @@ details summary{cursor:pointer;font-weight:650;padding:.3rem 0}
 .ring .lbl span{font-size:.8rem;color:var(--muted);margin-top:.25rem}
 .kpis.k4{grid-template-columns:repeat(2,1fr)}
 .prix{font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
+/* Synchro : pastille sur le bouton menu (seulement quand on est connecté) */
+.icon-btn{position:relative}
+.sync-dot{position:absolute;top:5px;right:5px;width:9px;height:9px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 2px var(--card)}
+.sync-dot.attente{background:var(--warn)}
+.sync-dot.erreur{background:var(--danger)}
+.sync-dot.synchro{animation:syncPulse .8s ease-in-out infinite alternate}
+@keyframes syncPulse{to{opacity:.3}}
+.code-otp{font-size:1.6rem;letter-spacing:.5rem;text-align:center;font-variant-numeric:tabular-nums}
 .raw{font:12px/1.4 ui-monospace,Menlo,monospace;background:var(--bg2);border-radius:8px;padding:.4rem .5rem;overflow-x:auto;white-space:pre-wrap;word-break:break-all;margin:.3rem 0}
 </style>
 </head>
@@ -146,7 +154,7 @@ details summary{cursor:pointer;font-weight:650;padding:.3rem 0}
 <header class="app-head">
   <div class="logo" aria-hidden="true"></div>
   <div class="title">MonPadel <span class="muted" style="font-weight:500;font-size:.8rem">coach & raquette</span></div>
-  <button class="icon-btn" data-act="go" data-to="menu" aria-label="Menu">☰</button>
+  <button class="icon-btn" data-act="go" data-to="menu" aria-label="Menu">☰<i id="syncDot" class="sync-dot" hidden></i></button>
 </header>
 <main id="view"></main>
 <nav class="tabs" id="tabs">
@@ -161,6 +169,7 @@ details summary{cursor:pointer;font-weight:650;padding:.3rem 0}
 
 <script src="data.js"></script>
 <script src="engine.js"></script>
+<script src="sync.js"></script>
 <script>
 'use strict';
 const D = window.PADEL_DATA, E = window.PADEL_ENGINE;
@@ -175,7 +184,7 @@ const Store = {
 };
 // normaliserEtat complète un état plus ancien (v1, ou v2 sans abonnement) sans rien écraser.
 let S = E.normaliserEtat(Object.assign(E.emptyState(), Store.load() || {}));
-function save() { Store.save(S); }
+function save() { Store.save(S); Sync.signaler(); } // signaler() ne fait rien sans compte
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 // ═════════ État d'interface (non sauvegardé) ═════════
@@ -384,7 +393,7 @@ function render() {
   const arg = parts.slice(1).join('/');
   const needsProfile = !S.profil || !S.quest;
   // Sans profil : les séances payées (reprises de l'ancienne MonPadel) restent accessibles ; le coaching attend le questionnaire.
-  if (needsProfile && ['onboarding', 'donnees', 'menu', 'jeu', 'reglages-jeu', 'glossaire', 'filmer', 'apropos'].indexOf(page) < 0) page = jeuNonVide() && page === 'accueil' ? 'jeu' : 'onboarding';
+  if (needsProfile && ['onboarding', 'donnees', 'synchro', 'menu', 'jeu', 'reglages-jeu', 'glossaire', 'filmer', 'apropos'].indexOf(page) < 0) page = jeuNonVide() && page === 'accueil' ? 'jeu' : 'onboarding';
   if (needsProfile && page === 'jeu' && arg === 'matchs') page = 'onboarding';
   const fn = ROUTES[page] || ROUTES.accueil;
   svgN = 0;
@@ -1133,7 +1142,7 @@ function runCoachAction(a) {
 // ───────── Menu, profil, données, glossaire ─────────
 ROUTES.menu = function () {
   const it = (to, ic, l) => '<a class="list-item" href="#/' + to + '"><span style="font-size:1.2rem">' + ic + '</span><div class="grow">' + l + '</div>›</a>';
-  return '<h1>Menu</h1><div class="card">' + (S.profil ? it('profil', '👤', 'Mon profil') + it('onboarding', '📝', 'Refaire le questionnaire') : '') + it('glossaire', '📖', 'Glossaire des coups') + it('filmer', '🎥', 'Bien filmer ses coups') + it('donnees', '💾', 'Sauvegarde et données') + it('apropos', 'ℹ️', 'À propos') + '</div>';
+  return '<h1>Menu</h1><div class="card">' + (S.profil ? it('profil', '👤', 'Mon profil') + it('onboarding', '📝', 'Refaire le questionnaire') : '') + it('glossaire', '📖', 'Glossaire des coups') + it('filmer', '🎥', 'Bien filmer ses coups') + it('synchro', '☁️', 'Synchro entre appareils') + it('donnees', '💾', 'Sauvegarde et données') + it('apropos', 'ℹ️', 'À propos') + '</div>';
 };
 ROUTES.profil = function () {
   const p = S.profil;
@@ -1151,7 +1160,9 @@ ROUTES.profil = function () {
 ROUTES.glossaire = () => '<a href="#/menu" class="small">‹ Menu</a><h1 style="margin-top:.5rem">Glossaire</h1>' + D.GLOSSAIRE.map(g => '<div class="card" style="padding:.85rem 1rem"><b>' + esc(g[0]) + '</b><p class="small" style="margin-bottom:0">' + esc(g[1]) + '</p></div>').join('');
 ROUTES.filmer = () => '<a href="#/menu" class="small">‹ Menu</a><h1 style="margin-top:.5rem">Bien filmer ses coups</h1><div class="card"><ol class="steps">' + D.FILMER.map(f => '<li>' + esc(f) + '</li>').join('') + '</ol></div><p class="small muted">L\'analyse vidéo automatique n\'est pas encore disponible : compare tes vidéos à l\'œil, côte à côte, à quelques semaines d\'écart.</p>';
 ROUTES.donnees = function () {
-  return '<a href="#/menu" class="small">‹ Menu</a><h1 style="margin-top:.5rem">Sauvegarde et données</h1><div class="card"><p class="small">Tes données restent sur cet appareil (aucun compte, aucun serveur). Exporte-les régulièrement : vider le navigateur les efface.</p>' +
+  return '<a href="#/menu" class="small">‹ Menu</a><h1 style="margin-top:.5rem">Sauvegarde et données</h1><div class="card"><p class="small">' + (Sync.etat().connecte
+    ? 'Tes données sont sur cet appareil et synchronisées avec ton compte (menu ☰ → Synchro). Exporte-les quand même de temps en temps.'
+    : 'Tes données restent sur cet appareil (aucun compte, aucun serveur). Exporte-les régulièrement : vider le navigateur les efface.') + '</p>' +
     '<button class="btn primary block" data-act="export"' + (S.profil || jeuNonVide() ? '' : ' disabled') + '>Exporter (fichier JSON)</button><div style="height:.6rem"></div><button class="btn block" data-act="copy"' + (S.profil || jeuNonVide() ? '' : ' disabled') + '>Copier mes données</button><div style="height:.6rem"></div><button class="btn block" data-act="import">Importer un fichier</button></div>' +
     '<div class="card"><label class="f">Ou colle une sauvegarde copiée</label><textarea id="pasteData" placeholder="{&quot;version&quot;:1,…}"></textarea><button class="btn block" style="margin-top:.6rem" data-act="paste-import">Importer le texte collé</button></div>' +
     (S.migrations.monpadel || clesSecours().length ? '<div class="card"><h3>Ancienne app MonPadel</h3>' +
@@ -1361,11 +1372,31 @@ const A = {
   },
   import: () => $('#importFile').click(),
   reset: async () => {
+    // Connecté à la synchro : effacer ici seulement (et se déconnecter) ou partout.
+    if (Sync.etat().connecte) {
+      const ou = await choose('Tu es connecté à la synchro. Effacer tes données où ?', [
+        { label: 'Sur cet appareil seulement', value: 'ici' },
+        { label: 'Partout (tous tes appareils)', value: 'partout', cls: 'danger' },
+        { label: 'Annuler', value: null, cls: 'ghost' }
+      ]);
+      if (!ou) return;
+      if (ou === 'ici') {
+        if (!(await ask('Effacer les données de cet appareil et te déconnecter ? Elles restent dans le cloud et sur tes autres appareils.', 'Effacer cet appareil', true))) return;
+        await Sync.synchroniser(); // envoie d'abord ce qui attend
+        const reste = Sync.etat().attente;
+        if (reste && !(await ask(plur(reste, 'modif') + ' pas encore envoyée' + (reste > 1 ? 's' : '') + ' (hors ligne ?) sera perdue. Effacer quand même ?', 'Effacer quand même', true))) return;
+        await Sync.deconnecter();
+        effacerLocal(); toast('Cet appareil est effacé et déconnecté.');
+        return;
+      }
+      if (!(await ask('Effacer toutes tes données sur TOUS tes appareils connectés (profil, séances, matchs, séances payées) ? C\'est définitif.', 'Tout effacer partout', true))) return;
+      if (!(await ask('Vraiment tout effacer partout ? Pense à exporter avant.', 'Oui, tout effacer partout', true))) return;
+      effacerLocal(); // la synchro propage les suppressions
+      return;
+    }
     if (!(await ask('Effacer toutes tes données (profil, séances, matchs, séances payées) ? C\'est définitif.', 'Tout effacer', true))) return;
     if (!(await ask('Vraiment tout effacer ? Pense à exporter avant.', 'Oui, tout effacer', true))) return;
-    // On garde la trace de la reprise MonPadel : sinon les anciennes séances reviendraient au prochain lancement.
-    const mig = S.migrations;
-    S = E.emptyState(); S.migrations = mig; save(); ui.ob = null; go('onboarding');
+    effacerLocal();
   },
   copy: () => {
     const txt = JSON.stringify(S);
@@ -1375,6 +1406,149 @@ const A = {
   'paste-import': () => { const t = $('#pasteData'); if (t && t.value.trim()) importData(t.value); },
 };
 function rerenderTop() { render(); }
+function effacerLocal() {
+  // On garde la trace de la reprise MonPadel : sinon les anciennes séances reviendraient au prochain lancement.
+  const mig = S.migrations;
+  S = E.emptyState(); S.migrations = mig; save(); ui.ob = null; go('onboarding');
+}
+
+// ═════════ Synchro entre appareils (Supabase, voir sync.js) ═════════
+// La clé publique peut figurer ici : la sécurité repose sur la RLS de la table app_records.
+// L'URL du SDK doit rester écrite dans index.html : le service worker la met en cache dès l'installation.
+const SYNC_CFG = {
+  url: 'https://zixswdtgrlbkzaxxpcqo.supabase.co',
+  cle: 'sb_publishable_YvFpgcx3xLdVXXZrsddjoA_ScZodSdO',
+  sdk: {
+    url: 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js',
+    integrity: 'sha384-52qrr4g2otI6DO3GY9aVkrMvpcIQmZsUFXzMF3SqV/x7cWDxfdXmNBaNj1lio1MV'
+  },
+  cleSession: 'weynii-auth' // commune à toutes les apps : une seule connexion par navigateur sur PC
+};
+ui.sync = { etape: 'email', email: '', erreur: '' };
+let syncRenduEnAttente = false;
+const routeActuelle = () => location.hash.replace(/^#\/?/, '').split('/')[0] || 'accueil';
+const champActif = () => { const a = document.activeElement; return !!a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && $('#view').contains(a); };
+function fmtQuand(t) {
+  const d = new Date(t), h = d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  return E.dayKey(d) === E.dayKey(new Date()) ? 'à ' + h : 'le ' + d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) + ' à ' + h;
+}
+function syncLibelle(e) {
+  if (e.statut === 'synchro') return 'Synchronisation…';
+  if (e.statut === 'hors-ligne') return 'Hors ligne : tes modifs partiront au retour du réseau.';
+  if (e.statut === 'erreur') return 'Synchro impossible : ' + e.message;
+  return e.derniere ? 'Synchronisé ' + fmtQuand(e.derniere) + '.' : 'Synchronisé.';
+}
+
+ROUTES.synchro = function () {
+  const e = Sync.etat(), u = ui.sync;
+  const err = u.erreur ? '<p class="small" role="alert" style="color:var(--danger);margin:.6rem 0 0">' + esc(u.erreur) + '</p>' : '';
+  let h = '<a href="#/menu" class="small">‹ Menu</a><h1 style="margin-top:.5rem">Synchro entre appareils</h1>';
+  if (e.connecte) {
+    h += '<div class="card"><p class="small muted" style="margin:0">Connecté avec</p><p style="margin:.1rem 0 .6rem"><b>' + esc(e.email || '') + '</b></p>' +
+      '<p class="small">' + esc(syncLibelle(e)) + '</p>' +
+      (e.attente ? '<p class="small muted">' + plur(e.attente, 'modif') + ' en attente d\'envoi.</p>' : '') +
+      '<button class="btn primary block" data-act="sync-maintenant"' + (e.statut === 'synchro' ? ' disabled' : '') + '>Synchroniser maintenant</button></div>';
+    if (e.horloge) h += '<div class="card warn"><p class="small" style="margin:0">⚠️ L\'heure de cet appareil semble en avance : ' + plur(e.horloge, 'modif') + ' refusée' + (e.horloge > 1 ? 's' : '') + ' par le serveur pour l\'instant. Vérifie la date et l\'heure dans les réglages de l\'appareil : elles repartiront toutes seules.</p></div>';
+    h += '<div class="card"><p class="small muted">Tes données restent aussi sur cet appareil : l\'app marche hors ligne comme avant.</p><button class="btn block" data-act="sync-deco">Se déconnecter</button></div>';
+  } else if (e.statut === 'synchro') {
+    h += '<div class="card"><p class="small">Connexion en cours…</p></div>';
+  } else if (u.etape === 'code') {
+    h += '<div class="card"><p class="small">Code envoyé à <b>' + esc(u.email) + '</b>. Il expire dans 10 minutes.</p>' +
+      '<label class="f" for="syncCode">Code à 6 chiffres</label><input id="syncCode" class="code-otp" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]*">' +
+      '<button class="btn primary block" style="margin-top:.8rem" data-act="sync-valider">Valider</button>' + err +
+      '<div class="grid2" style="margin-top:.6rem"><button class="btn sm" data-act="sync-renvoyer">Renvoyer le code</button><button class="btn sm ghost" data-act="sync-autre">Changer d\'adresse</button></div></div>';
+  } else {
+    h += '<div class="card"><p class="small">Retrouve tes séances, matchs et abonnements sur ton iPhone et ton PC. Sans compte, l\'app marche exactement comme avant, sur cet appareil seulement.</p>' +
+      '<label class="f" for="syncEmail">Ton e-mail</label><input id="syncEmail" type="email" autocomplete="email" inputmode="email" value="' + esc(u.email) + '">' +
+      '<button class="btn primary block" style="margin-top:.8rem" data-act="sync-code">Recevoir un code</button>' + err +
+      '<p class="tiny muted" style="margin:.6rem 0 0">Avant la première synchro, une copie de secours de tes données est gardée sur cet appareil.</p></div>';
+  }
+  return h;
+};
+
+async function syncDemanderCode(adr, bouton) {
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(adr)) { ui.sync.erreur = 'Adresse e-mail invalide.'; rerender(); return; }
+  ui.sync.email = adr; ui.sync.erreur = '';
+  if (bouton) bouton.disabled = true;
+  try { await Sync.demanderCode(adr); ui.sync.etape = 'code'; toast('Code envoyé : regarde tes e-mails.'); }
+  catch (e) { ui.sync.erreur = e.message; }
+  rerender();
+  const c = $('#syncCode'); if (c) c.focus();
+}
+Object.assign(A, {
+  'sync-code': (d, el) => syncDemanderCode((($('#syncEmail') || {}).value || '').trim().toLowerCase(), el),
+  'sync-renvoyer': (d, el) => syncDemanderCode(ui.sync.email, el),
+  'sync-autre': () => { ui.sync.etape = 'email'; ui.sync.erreur = ''; rerender(); },
+  'sync-valider': async (d, el) => {
+    const code = (($('#syncCode') || {}).value || '').replace(/\D/g, '');
+    if (code.length !== 6) { ui.sync.erreur = 'Le code fait 6 chiffres.'; rerender(); return; }
+    el.disabled = true;
+    try { await Sync.validerCode(ui.sync.email, code); ui.sync.etape = 'email'; ui.sync.erreur = ''; toast('Connecté : synchro en cours…'); }
+    catch (e) { ui.sync.erreur = e.message; }
+    rerender();
+  },
+  'sync-maintenant': () => Sync.synchroniser(),
+  'sync-deco': async () => {
+    const n = Sync.etat().attente;
+    const msg = 'Te déconnecter sur cet appareil ? Tes données restent ici et dans le cloud.' + (n ? ' ' + plur(n, 'modif') + ' pas encore envoyée' + (n > 1 ? 's' : '') + ' : l\'app essaie de l\'envoyer avant.' : '');
+    if (!(await ask(msg, 'Se déconnecter'))) return;
+    const reste = await Sync.deconnecter();
+    toast(reste ? 'Déconnecté. ' + plur(reste, 'modif') + ' non envoyée' + (reste > 1 ? 's' : '') + ' : elle' + (reste > 1 ? 's' : '') + ' reste' + (reste > 1 ? 'nt' : '') + ' sur cet appareil.' : 'Déconnecté.');
+    rerender();
+  }
+});
+// Entrée dans les champs e-mail et code = bouton principal.
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Enter' || !e.target || !/^sync(Email|Code)$/.test(e.target.id)) return;
+  e.preventDefault();
+  const b = document.querySelector(e.target.id === 'syncEmail' ? '[data-act="sync-code"]' : '[data-act="sync-valider"]');
+  if (b && !b.disabled) b.click();
+});
+// Un rendu repoussé (champ en cours de saisie, séance en cours) est fait dès que le champ est quitté.
+document.addEventListener('focusout', () => setTimeout(() => { if (syncRenduEnAttente && !champActif() && !P.s) { syncRenduEnAttente = false; rerender(); } }, 0));
+
+// Données reçues d'un autre appareil.
+function syncReception(n, premiere) {
+  S = E.normaliserEtat(S);
+  Store.save(S);
+  if (premiere) toast(n ? 'Synchro activée : ' + plur(n, 'élément') + ' reçu' + (n > 1 ? 's' : '') + '.' : 'Synchro activée ✓');
+  if (!n) return;
+  // Appareil neuf : le profil arrive pendant le questionnaire → on file à l'accueil.
+  if (routeActuelle() === 'onboarding' && S.profil && S.quest) { ui.ob = null; go('accueil'); return; }
+  if (champActif() || P.s) { syncRenduEnAttente = true; return; }
+  rerender();
+}
+function syncSurEtat(e) {
+  const dot = $('#syncDot');
+  if (dot) {
+    dot.hidden = !e.connecte;
+    dot.className = 'sync-dot ' + (e.statut === 'erreur' || e.horloge ? 'erreur' : e.statut === 'hors-ligne' || e.attente ? 'attente' : e.statut === 'synchro' ? 'synchro' : '');
+    dot.parentNode.setAttribute('aria-label', e.connecte ? 'Menu (synchro : ' + syncLibelle(e) + ')' : 'Menu');
+  }
+  if ((routeActuelle() === 'synchro' || routeActuelle() === 'donnees') && !champActif()) rerender();
+}
+function syncCollections() {
+  const L = Sync.aides;
+  return {
+    sessions: L.liste(() => S.sessions),
+    matchs: L.liste(() => S.matchs),
+    seances: L.liste(() => S.jeu.seances),
+    abonnements: L.liste(() => S.jeu.abonnements),
+    aVerifier: L.liste(() => S.jeu.aVerifier),
+    diagFlags: L.liste(() => S.diagFlags || (S.diagFlags = [])),
+    programmesFinis: L.liste(() => S.programmesFinis || (S.programmesFinis = []), x => x.id + '@' + x.date),
+    exoEtat: L.dico(() => S.exoEtat || (S.exoEtat = {})),
+    // S.migrations n'est jamais synchronisé : c'est la trace propre à chaque appareil.
+    reglages: L.uniques({
+      profil: [() => S.profil, v => { S.profil = v; }],
+      quest: [() => S.quest, v => { S.quest = v; }],
+      programme: [() => S.programme, v => { S.programme = v; }],
+      reglages: [() => S.reglages, v => { S.reglages = v || { son: true, vibration: true }; }],
+      config: [() => S.jeu.config, v => { S.jeu.config = v || {}; }], // complétée par normaliserEtat
+      dernieresOptions: [() => S.dernieresOptions, v => { if (v) S.dernieresOptions = v; else delete S.dernieresOptions; }]
+    })
+  };
+}
 
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
@@ -1433,11 +1607,27 @@ function importData(text) {
   if (estMonPadel) return importMonPadel(d);
   if (!estCoach) { toast('Données invalides : ce n\'est pas une sauvegarde MonPadel.'); return; }
   const nJeu = d.jeu && Array.isArray(d.jeu.seances) ? d.jeu.seances.length : 0;
-  ask('Remplacer tes données actuelles par cette sauvegarde (' + plur(d.sessions.length, 'entraînement') + ', ' + plur(d.matchs.length, 'match') + ', ' + plurPayee(nJeu) + ') ?', 'Remplacer').then(ok => {
-    if (!ok) return;
-    const mig = Object.assign({}, d.migrations || {}, S.migrations); // ne pas oublier qu'une reprise MonPadel a déjà eu lieu
-    S = E.normaliserEtat(Object.assign(E.emptyState(), d)); S.migrations = mig;
-    save(); toast('Sauvegarde importée.'); go(S.profil ? 'accueil' : jeuNonVide() ? 'jeu' : 'onboarding');
+  const connecte = Sync.etat().connecte;
+  // Par défaut : fusion (ajoute et met à jour, ne supprime rien). Remplacer est un choix séparé.
+  choose('Importer cette sauvegarde (' + plur(d.sessions.length, 'entraînement') + ', ' + plur(d.matchs.length, 'match') + ', ' + plurPayee(nJeu) + ') ? Fusionner ajoute et met à jour, sans rien supprimer.', [
+    { label: 'Fusionner', value: 'fusion', cls: 'primary' },
+    { label: connecte ? 'Remplacer partout' : 'Remplacer tout', value: 'remplacer', cls: 'danger' },
+    { label: 'Annuler', value: null, cls: 'ghost' }
+  ]).then(async choix => {
+    if (!choix) return;
+    if (choix === 'remplacer' && connecte && !(await ask('Remplacer partout : tes données seront remplacées par ce fichier sur tous tes appareils connectés, et ce qui n\'est pas dans le fichier y sera supprimé.', 'Remplacer partout', true))) return;
+    try { localStorage.setItem(SECOURS_PREFIX + 'import-' + E.dayKey(new Date()), JSON.stringify({ date: new Date().toISOString(), padelcoach: Store.raw() })); }
+    catch (e) { toast('Mémoire pleine : import annulé.'); return; }
+    if (choix === 'fusion') {
+      const r = E.fusionnerSauvegarde(S, d);
+      save();
+      toast(r.ajoutes || r.misAJour ? 'Fusion faite : ' + r.ajoutes + ' ajouté' + (r.ajoutes > 1 ? 's' : '') + ', ' + r.misAJour + ' mis à jour.' : 'Rien de nouveau dans ce fichier.');
+    } else {
+      const mig = Object.assign({}, d.migrations || {}, S.migrations); // ne pas oublier qu'une reprise MonPadel a déjà eu lieu
+      S = E.normaliserEtat(Object.assign(E.emptyState(), d)); S.migrations = mig;
+      save(); toast('Sauvegarde importée.');
+    }
+    go(S.profil ? 'accueil' : jeuNonVide() ? 'jeu' : 'onboarding');
   });
 }
 // Ancien export MonPadel : fusion dans les séances payées (sans doublon), après une copie de secours.
@@ -1521,6 +1711,18 @@ function telecharger(nom, texte) {
 }
 
 migrerMonPadel();
+// Sans session enregistrée, Sync ne charge rien et ne contacte aucun serveur.
+Sync.init(Object.assign({}, SYNC_CFG, {
+  app: 'padel', prefixe: 'monpadel-sync-',
+  collections: syncCollections(),
+  copieDeSecours: () => {
+    const d = new Date(), cle = SECOURS_PREFIX + 'sync-' + E.dayKey(d) + '-' + String(d.getHours()).padStart(2, '0') + String(d.getMinutes()).padStart(2, '0');
+    try { localStorage.setItem(cle, JSON.stringify({ date: d.toISOString(), padelcoach: Store.raw() })); return true; }
+    catch (e) { toast('Mémoire pleine : copie de secours impossible, synchro annulée.'); return false; }
+  },
+  surReception: syncReception,
+  surEtat: syncSurEtat
+}));
 render();
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   navigator.serviceWorker.register('sw.js').catch(() => {});

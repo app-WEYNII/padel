@@ -948,6 +948,49 @@ function coachReply(text, state, D, now) {
   };
 }
 
+// ───────── Import d'une sauvegarde : fusion (ajoute et met à jour, ne supprime rien) ─────────
+// Les listes sont fusionnées par id : un élément du fichier remplace celui qui a le même id, les autres sont ajoutés.
+// Les valeurs isolées (profil, questionnaire, programme, réglages) sont reprises du fichier quand il en contient.
+function fusionnerSauvegarde(state, sauvegarde) {
+  normaliserEtat(state);
+  const d = normaliserEtat(Object.assign(emptyState(), JSON.parse(JSON.stringify(sauvegarde))));
+  const res = { ajoutes: 0, misAJour: 0 };
+  const memeContenu = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  function fusionListe(cible, source, idDe) {
+    const index = new Map(cible.map((x, i) => [String(idDe(x)), i]));
+    source.forEach(x => {
+      if (!x || idDe(x) === undefined || idDe(x) === null) return;
+      const i = index.get(String(idDe(x)));
+      if (i === undefined) { index.set(String(idDe(x)), cible.length); cible.push(x); res.ajoutes++; }
+      else if (!memeContenu(cible[i], x)) { cible[i] = x; res.misAJour++; }
+    });
+  }
+  const parId = x => x.id;
+  fusionListe(state.sessions, d.sessions || [], parId);
+  fusionListe(state.matchs, d.matchs || [], parId);
+  fusionListe(state.jeu.seances, d.jeu.seances, parId);
+  fusionListe(state.jeu.abonnements, d.jeu.abonnements, parId);
+  fusionListe(state.jeu.aVerifier, d.jeu.aVerifier, parId);
+  if (!Array.isArray(state.diagFlags)) state.diagFlags = [];
+  fusionListe(state.diagFlags, Array.isArray(d.diagFlags) ? d.diagFlags : [], parId);
+  if (!Array.isArray(state.programmesFinis)) state.programmesFinis = [];
+  fusionListe(state.programmesFinis, Array.isArray(d.programmesFinis) ? d.programmesFinis : [], x => x.id + '@' + x.date);
+  state.exoEtat = state.exoEtat || {};
+  Object.keys(d.exoEtat || {}).forEach(k => {
+    if (!(k in state.exoEtat)) res.ajoutes++; else if (state.exoEtat[k] !== d.exoEtat[k]) res.misAJour++;
+    state.exoEtat[k] = d.exoEtat[k];
+  });
+  ['profil', 'quest', 'programme', 'reglages', 'dernieresOptions'].forEach(k => {
+    if (sauvegarde[k] === null || sauvegarde[k] === undefined) return; // absent du fichier (pas une valeur par défaut)
+    if (state[k] === null || state[k] === undefined) res.ajoutes++; else if (!memeContenu(state[k], d[k])) res.misAJour++;
+    state[k] = d[k];
+  });
+  if (sauvegarde.jeu && sauvegarde.jeu.config && !memeContenu(state.jeu.config, d.jeu.config)) { state.jeu.config = d.jeu.config; res.misAJour++; }
+  // Ne pas oublier qu'une reprise MonPadel a déjà eu lieu, ici ou dans le fichier.
+  state.migrations = Object.assign({}, d.migrations || {}, state.migrations);
+  return res;
+}
+
 const ENGINE = {
   dayKey, weekStart, daysBetween, norm, exoById, emptyState,
   questScores, itemValue, exoHistory, testToScore, observedScores, skillProfile, globalLevel, priorities,
@@ -957,7 +1000,8 @@ const ENGINE = {
   matchTrends, diagnose, findDiagnostic, weeklyGoal, records, BADGES, badges, coachReply,
   // jeu, raquette, abonnement, reprise MonPadel
   JEU_CONFIG, emptyJeu, normaliserEtat, ajouterMois, cycleDe, cyclesAbonnement, abonnementActif, seancesDuCycle,
-  coutSeance, modeSaisie, jeuStats, statsAbonnement, verifierAbonnement, normaliserMonPadel, fusionMonPadel
+  coutSeance, modeSaisie, jeuStats, statsAbonnement, verifierAbonnement, normaliserMonPadel, fusionMonPadel,
+  fusionnerSauvegarde
 };
 if (typeof module !== 'undefined' && module.exports) module.exports = ENGINE;
 else root.PADEL_ENGINE = ENGINE;
