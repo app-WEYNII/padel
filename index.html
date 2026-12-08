@@ -195,6 +195,7 @@ const fmtJour = d => toDate(d).toLocaleDateString('fr-FR', { day: 'numeric', mon
 const fmtEur = v => (v === null || v === undefined || isNaN(v) ? '—' : Number(v).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' }));
 const num = v => parseFloat(String(v === undefined || v === null ? '' : v).replace(',', '.'));
 const plur = (n, mot) => n + ' ' + mot + (n > 1 ? 's' : '');
+const plurPayee = n => n + ' séance' + (n > 1 ? 's payées' : ' payée');
 function fmtVal(mesure, v) {
   if (v === null || v === undefined) return '—';
   if (mesure === 'euros') return fmtEur(v);
@@ -1133,9 +1134,12 @@ ROUTES.glossaire = () => '<a href="#/menu" class="small">‹ Menu</a><h1 style="
 ROUTES.filmer = () => '<a href="#/menu" class="small">‹ Menu</a><h1 style="margin-top:.5rem">Bien filmer ses coups</h1><div class="card"><ol class="steps">' + D.FILMER.map(f => '<li>' + esc(f) + '</li>').join('') + '</ol></div><p class="small muted">L\'analyse vidéo automatique n\'est pas encore disponible : compare tes vidéos à l\'œil, côte à côte, à quelques semaines d\'écart.</p>';
 ROUTES.donnees = function () {
   return '<a href="#/menu" class="small">‹ Menu</a><h1 style="margin-top:.5rem">Sauvegarde et données</h1><div class="card"><p class="small">Tes données restent sur cet appareil (aucun compte, aucun serveur). Exporte-les régulièrement : vider le navigateur les efface.</p>' +
-    '<button class="btn primary block" data-act="export"' + (S.profil ? '' : ' disabled') + '>Exporter (fichier JSON)</button><div style="height:.6rem"></div><button class="btn block" data-act="copy"' + (S.profil ? '' : ' disabled') + '>Copier mes données</button><div style="height:.6rem"></div><button class="btn block" data-act="import">Importer un fichier</button></div>' +
+    '<button class="btn primary block" data-act="export"' + (S.profil || jeuNonVide() ? '' : ' disabled') + '>Exporter (fichier JSON)</button><div style="height:.6rem"></div><button class="btn block" data-act="copy"' + (S.profil || jeuNonVide() ? '' : ' disabled') + '>Copier mes données</button><div style="height:.6rem"></div><button class="btn block" data-act="import">Importer un fichier</button></div>' +
     '<div class="card"><label class="f">Ou colle une sauvegarde copiée</label><textarea id="pasteData" placeholder="{&quot;version&quot;:1,…}"></textarea><button class="btn block" style="margin-top:.6rem" data-act="paste-import">Importer le texte collé</button></div>' +
-    '<div class="card"><p class="small muted">' + S.sessions.length + ' séance(s) · ' + S.matchs.length + ' match(s)</p><button class="btn danger block" data-act="reset">Tout effacer</button></div>';
+    (S.migrations.monpadel || clesSecours().length ? '<div class="card"><h3>Ancienne app MonPadel</h3>' +
+      (S.migrations.monpadel ? '<p class="small">Séances reprises le ' + esc(fmtJour(S.migrations.monpadel.date)) + ' (' + plur(S.migrations.monpadel.ids.length, 'entrée') + ').</p>' : '') +
+      '<p class="small muted">Une copie de secours des données d\'origine est gardée sur cet appareil.</p><button class="btn block" data-act="secours">Télécharger la copie de secours</button></div>' : '') +
+    '<div class="card"><p class="small muted">' + plur(S.sessions.length, 'entraînement') + ' · ' + plur(S.matchs.length, 'match') + ' · ' + plurPayee(S.jeu.seances.length) + '</p><button class="btn danger block" data-act="reset">Tout effacer</button></div>';
 };
 ROUTES.apropos = () => '<a href="#/menu" class="small">‹ Menu</a><h1 style="margin-top:.5rem">À propos</h1><div class="card"><p>Padel Coach v' + VERSION + '</p><p class="small">' + D.EXERCISES.length + ' exercices, ' + D.PROGRAMS.length + ' programmes, ' + D.DIAGNOSTICS.length + ' diagnostics.</p>' +
   '<p class="small muted">Les niveaux et scores sont indicatifs. Ils ne correspondent à aucune échelle officielle (club, plateforme ou fédération). En cas de douleur qui persiste, consulte un professionnel de santé.</p></div>';
@@ -1312,16 +1316,19 @@ const A = {
   // profil
   'p-set': d => { S.profil[d.k] = isNaN(+d.v) ? d.v : +d.v; save(); rerender(); },
   // données
-  export: () => {
-    const blob = new Blob([JSON.stringify(S, null, 2)], { type: 'application/json' });
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'padel-coach-' + E.dayKey(new Date()) + '.json';
-    document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  export: () => telecharger('monpadel-' + E.dayKey(new Date()) + '.json', JSON.stringify(S, null, 2)),
+  secours: () => {
+    const cles = clesSecours();
+    if (!cles.length) { toast('Aucune copie de secours sur cet appareil.'); return; }
+    cles.forEach(k => telecharger(k + '.json', localStorage.getItem(k)));
   },
   import: () => $('#importFile').click(),
   reset: async () => {
-    if (!(await ask('Effacer toutes tes données (profil, séances, matchs) ? C\'est définitif.', 'Tout effacer', true))) return;
+    if (!(await ask('Effacer toutes tes données (profil, séances, matchs, séances payées) ? C\'est définitif.', 'Tout effacer', true))) return;
     if (!(await ask('Vraiment tout effacer ? Pense à exporter avant.', 'Oui, tout effacer', true))) return;
-    S = E.emptyState(); save(); ui.ob = null; go('onboarding');
+    // On garde la trace de la reprise MonPadel : sinon les anciennes séances reviendraient au prochain lancement.
+    const mig = S.migrations;
+    S = E.emptyState(); S.migrations = mig; save(); ui.ob = null; go('onboarding');
   },
   copy: () => {
     const txt = JSON.stringify(S);
@@ -1376,13 +1383,38 @@ document.addEventListener('change', e => {
   else if (ds.pmat) { S.profil.materiel = S.profil.materiel || {}; S.profil.materiel[ds.pmat] = t.checked; save(); }
   else if (ds.reg) { S.reglages[ds.reg] = t.checked; save(); }
 });
+// Formats acceptés : sauvegarde de cette app (version 1 ou 2) et ancien export MonPadel ({ version, config, sessions }).
 function importData(text) {
   let d;
-  try { d = JSON.parse(text); if (!d || d.version !== 1 || !Array.isArray(d.sessions) || !Array.isArray(d.matchs)) throw new Error('format'); }
-  catch (err) { toast('Données invalides : ce n\'est pas une sauvegarde Padel Coach.'); return; }
-  ask('Remplacer tes données actuelles par cette sauvegarde (' + d.sessions.length + ' séances, ' + d.matchs.length + ' matchs) ?', 'Remplacer').then(ok => {
+  try { d = JSON.parse(text); } catch (err) { d = null; }
+  const estMonPadel = d && Array.isArray(d.sessions) && !Array.isArray(d.matchs) && d.config && ('racketPrice' in d.config || 'savingPerSession' in d.config);
+  const estCoach = d && (d.version === 1 || d.version === 2) && Array.isArray(d.sessions) && Array.isArray(d.matchs);
+  if (estMonPadel) return importMonPadel(d);
+  if (!estCoach) { toast('Données invalides : ce n\'est pas une sauvegarde MonPadel.'); return; }
+  const nJeu = d.jeu && Array.isArray(d.jeu.seances) ? d.jeu.seances.length : 0;
+  ask('Remplacer tes données actuelles par cette sauvegarde (' + plur(d.sessions.length, 'entraînement') + ', ' + plur(d.matchs.length, 'match') + ', ' + plurPayee(nJeu) + ') ?', 'Remplacer').then(ok => {
     if (!ok) return;
-    S = Object.assign(E.emptyState(), d); save(); toast('Sauvegarde importée.'); go(S.profil ? 'accueil' : 'onboarding');
+    const mig = Object.assign({}, d.migrations || {}, S.migrations); // ne pas oublier qu'une reprise MonPadel a déjà eu lieu
+    S = E.normaliserEtat(Object.assign(E.emptyState(), d)); S.migrations = mig;
+    save(); toast('Sauvegarde importée.'); go(S.profil ? 'accueil' : jeuNonVide() ? 'jeu' : 'onboarding');
+  });
+}
+// Ancien export MonPadel : fusion dans les séances payées (sans doublon), après une copie de secours.
+function importMonPadel(d) {
+  const norm = E.normaliserMonPadel(JSON.stringify(d.sessions), JSON.stringify(d.config));
+  const ids = new Set(S.jeu.seances.map(s => String(s.id)));
+  const nouvelles = norm.seances.filter(s => !ids.has(String(s.id)));
+  const doublons = norm.seances.length - nouvelles.length;
+  if (!nouvelles.length && !norm.aVerifier.length) { toast('Rien de nouveau : ces ' + plur(norm.seances.length, 'séance') + ' sont déjà dans ton historique.'); return; }
+  ask('Ajouter ' + plur(nouvelles.length, 'séance') + ' de cette sauvegarde MonPadel à ton historique ?' + (doublons ? ' (' + doublons + ' déjà présente' + (doublons > 1 ? 's' : '') + ', ignorée' + (doublons > 1 ? 's' : '') + '.)' : ''), 'Importer').then(ok => {
+    if (!ok) return;
+    try { localStorage.setItem(SECOURS_PREFIX + 'import-' + E.dayKey(new Date()), JSON.stringify({ date: new Date().toISOString(), padelcoach: Store.raw() })); }
+    catch (e) { toast('Mémoire pleine : import annulé.'); return; }
+    const vide = !S.jeu.seances.length;
+    nouvelles.forEach(s => S.jeu.seances.push(s));
+    norm.aVerifier.filter(x => !ids.has(String(x.id))).forEach(x => S.jeu.aVerifier.push(x));
+    if (vide && norm.config) Object.assign(S.jeu.config, norm.config); // réglages repris seulement si l'historique était vide
+    save(); toast(plur(nouvelles.length, 'séance') + ' importée' + (nouvelles.length > 1 ? 's' : '') + ' ✓'); go('jeu');
   });
 }
 $('#importFile').addEventListener('change', e => {
@@ -1399,6 +1431,55 @@ window.addEventListener('hashchange', () => {
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && P.s) wakeOn(); });
 window.addEventListener('beforeunload', e => { if (P.s) { e.preventDefault(); e.returnValue = ''; } });
 
+// ═════════ Reprise des données de l'ancienne app MonPadel ═════════
+// Les clés monpadel_sessions et monpadel_config ne sont jamais modifiées ni supprimées.
+// Avant la première écriture, une copie de secours brute est faite (monpadel-secours-AAAA-MM-JJ).
+// À chaque lancement, une séance ajoutée depuis par une ancienne page en cache est rattrapée.
+const SECOURS_PREFIX = 'monpadel-secours-';
+function migrerMonPadel() {
+  let rawS = null, rawC = null;
+  try { rawS = localStorage.getItem('monpadel_sessions'); rawC = localStorage.getItem('monpadel_config'); } catch (e) { return; }
+  if (rawS === null && rawC === null) return;
+  const premiere = !S.migrations.monpadel;
+  const norm = E.normaliserMonPadel(rawS, rawC);
+  const copie = JSON.parse(JSON.stringify(S));
+  const quand = new Date().toISOString();
+  const r = E.fusionMonPadel(copie, norm, quand);
+  if (!premiere && !r.ajoutees && !r.aVerifier) return; // rien de nouveau : on ne touche à rien
+  const avant = Store.raw();
+  if (premiere) {
+    const cle = SECOURS_PREFIX + E.dayKey(new Date());
+    try {
+      if (localStorage.getItem(cle) === null) localStorage.setItem(cle, JSON.stringify({ date: quand, monpadel_sessions: rawS, monpadel_config: rawC, padelcoach: avant }));
+    } catch (e) { toast('Mémoire pleine : tes séances MonPadel n\'ont pas été reprises. Libère de la place puis rouvre l\'app.'); return; }
+  }
+  // Écriture puis relecture : si le contenu relu ne correspond pas, on remet l'état d'avant.
+  const somme = st => st.jeu.seances.reduce((t, s) => t + (s.mode === 'abonnement' ? 0 : Number(s.prix) || 0), 0);
+  let relu = null;
+  try { localStorage.setItem(Store.KEY, JSON.stringify(copie)); relu = Store.load(); } catch (e) { relu = null; }
+  const ok = relu && relu.jeu && relu.jeu.seances.length === copie.jeu.seances.length && Math.abs(somme(relu) - somme(copie)) < 0.005 && relu.migrations && relu.migrations.monpadel;
+  if (!ok) {
+    try { if (avant === null) localStorage.removeItem(Store.KEY); else localStorage.setItem(Store.KEY, avant); } catch (e) { /* rien de plus à faire */ }
+    toast('La reprise des séances MonPadel a échoué : rien n\'a été modifié. Rouvre l\'app pour réessayer.');
+    return;
+  }
+  S = copie;
+  if (norm.erreurs.indexOf('sessions') >= 0) toast('Les séances de l\'ancienne app sont illisibles : elles sont gardées telles quelles dans la copie de secours (menu ☰ → Sauvegarde).');
+  else if (premiere) toast(plur(r.ajoutees, 'séance') + ' MonPadel récupérée' + (r.ajoutees > 1 ? 's' : '') + ' ✓' + (r.aVerifier ? ' · ' + r.aVerifier + ' à vérifier' : ''));
+  else toast(plur(r.ajoutees + r.aVerifier, 'séance') + ' de l\'ancienne version récupérée' + (r.ajoutees + r.aVerifier > 1 ? 's' : '') + ' ✓');
+}
+function clesSecours() {
+  const out = [];
+  try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.indexOf(SECOURS_PREFIX) === 0) out.push(k); } } catch (e) { /* stockage inaccessible */ }
+  return out.sort();
+}
+function telecharger(nom, texte) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([texte], { type: 'application/json' })); a.download = nom;
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+}
+
+migrerMonPadel();
 render();
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
