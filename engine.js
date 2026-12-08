@@ -28,7 +28,7 @@ function exoById(D, id) { return D.EXERCISES.find(e => e.id === id) || null; }
 // ───────── État vide ─────────
 function emptyState() {
   return {
-    version: 1,
+    version: 2,
     profil: null,
     quest: null,
     sessions: [],
@@ -37,8 +37,208 @@ function emptyState() {
     programme: null,
     programmesFinis: [],
     diagFlags: [],
-    reglages: { son: true, vibration: true }
+    reglages: { son: true, vibration: true },
+    jeu: emptyJeu(),
+    migrations: {}
   };
+}
+
+// ───────── Jeu : séances payées, raquette, abonnement ─────────
+// jeu.seances : séances jouées au club. mode 'seance' = prix saisi ; mode 'abonnement' = coût recalculé
+// (prix mensuel ÷ séances du cycle), jamais stocké. À ne pas confondre avec state.sessions (entraînements).
+const JEU_CONFIG = { prixRaquette: 150, economieParSeance: 3, prixDefaut: 16.5 };
+function emptyJeu() { return { config: Object.assign({}, JEU_CONFIG), seances: [], abonnements: [], aVerifier: [] }; }
+
+// Complète un état plus ancien (v1, ou v2 sans abonnement) sans rien écraser.
+function normaliserEtat(s) {
+  s.version = 2;
+  if (!s.jeu || typeof s.jeu !== 'object') s.jeu = emptyJeu();
+  s.jeu.config = Object.assign({}, JEU_CONFIG, s.jeu.config || {});
+  ['seances', 'abonnements', 'aVerifier'].forEach(k => { if (!Array.isArray(s.jeu[k])) s.jeu[k] = []; });
+  s.jeu.seances.forEach(x => { if (!x.mode) x.mode = 'seance'; });
+  if (!s.migrations || typeof s.migrations !== 'object') s.migrations = {};
+  return s;
+}
+
+const cents = v => Math.round(v * 100) / 100;
+const toNum = v => (typeof v === 'number' ? v : typeof v === 'string' ? parseFloat(v.replace(',', '.')) : NaN);
+const cmpSeance = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0);
+
+// Dates 'AAAA-MM-JJ' : calculs en UTC pour éviter les surprises du changement d'heure.
+function parseKey(k) { const p = k.split('-').map(Number); return { y: p[0], m: p[1] - 1, d: p[2] }; }
+function utcKey(t) { const d = new Date(t); const m = d.getUTCMonth() + 1, j = d.getUTCDate(); return d.getUTCFullYear() + '-' + (m < 10 ? '0' : '') + m + '-' + (j < 10 ? '0' : '') + j; }
+// Ajoute k mois en ramenant au dernier jour des mois courts (31 jan. + 1 mois → 28 ou 29 fév.).
+function ajouterMois(key, k) {
+  const p = parseKey(key), tot = p.m + k, y = p.y + Math.floor(tot / 12), m = ((tot % 12) + 12) % 12;
+  const dernier = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  return utcKey(Date.UTC(y, m, Math.min(p.d, dernier)));
+}
+function veille(key) { const p = parseKey(key); return utcKey(Date.UTC(p.y, p.m, p.d - 1)); }
+function cycleN(abo, k) { return { n: k, debut: ajouterMois(abo.debut, k), fin: veille(ajouterMois(abo.debut, k + 1)) }; }
+
+// Cycle (du jour de début au veille du même jour le mois suivant) qui contient la date.
+function cycleDe(abo, date) {
+  if (date < abo.debut) return null;
+  const a = parseKey(abo.debut), b = parseKey(date);
+  let k = Math.max(0, (b.y - a.y) * 12 + (b.m - a.m) - 1);
+  for (let i = 0; i < 4; i++, k++) { const c = cycleN(abo, k); if (c.debut <= date && date <= c.fin) return c; }
+  return null;
+}
+
+// Cycles commencés jusqu'à `jusquA` inclus (et jusqu'à la fin de la période). Chaque cycle commencé est payé en entier.
+function cyclesAbonnement(abo, jusquA) {
+  const limite = abo.fin && abo.fin < jusquA ? abo.fin : jusquA;
+  const out = [];
+  for (let k = 0; k < 1200; k++) { const c = cycleN(abo, k); if (c.debut > limite) break; out.push(c); }
+  return out;
+}
+
+function abonnementActif(state, date) {
+  return ((state.jeu && state.jeu.abonnements) || []).find(a => a.debut <= date && (!a.fin || date <= a.fin)) || null;
+}
+function seancesDuCycle(state, abo, cycle) {
+  return state.jeu.seances.filter(s => s.mode === 'abonnement' && s.abonnementId === abo.id && s.date >= cycle.debut && s.date <= cycle.fin);
+}
+
+// Coût d'une séance : prix saisi, ou part du prix mensuel dans son cycle.
+function coutSeance(state, s) {
+  if (s.mode !== 'abonnement') return toNum(s.prix) || 0;
+  const abo = state.jeu.abonnements.find(a => a.id === s.abonnementId);
+  const cycle = abo && cycleDe(abo, s.date);
+  if (!cycle) return 0;
+  const n = seancesDuCycle(state, abo, cycle).length;
+  return n ? abo.prixMensuel / n : 0;
+}
+
+// Ce qu'implique une nouvelle séance à cette date : abonnement (quota non atteint) ou prix à saisir.
+function modeSaisie(state, date) {
+  const abo = abonnementActif(state, date);
+  if (!abo) return { mode: 'seance', abo: null, horsForfait: false };
+  const cycle = cycleDe(abo, date), n = seancesDuCycle(state, abo, cycle).length;
+  if (abo.seancesIncluses && n >= abo.seancesIncluses) return { mode: 'seance', abo, cycle, n, horsForfait: true };
+  return { mode: 'abonnement', abo, cycle, n, coutSiAjout: abo.prixMensuel / (n + 1), horsForfait: false };
+}
+
+// Montant payé pour une période : cycles commencés (jusqu'à aujourd'hui ou à la dernière séance saisie).
+function cyclesPayes(state, abo, now) {
+  let jusqua = dayKey(now);
+  state.jeu.seances.forEach(s => { if (s.abonnementId === abo.id && s.date > jusqua) jusqua = s.date; });
+  return cyclesAbonnement(abo, jusqua);
+}
+
+function jeuStats(state, now) {
+  now = now || new Date();
+  const j = state.jeu, cfg = j.config;
+  const seances = j.seances.slice().sort(cmpSeance);
+  const depenseSeances = seances.reduce((t, s) => t + (s.mode === 'abonnement' ? 0 : toNum(s.prix) || 0), 0);
+  const depenseAbo = j.abonnements.reduce((t, a) => t + cyclesPayes(state, a, now).length * a.prixMensuel, 0);
+  const proprio = seances.filter(s => !s.location).length;
+  const economise = proprio * cfg.economieParSeance;
+  let cumul = 0;
+  const courbe = seances.map(s => { if (!s.location) cumul += cfg.economieParSeance; return { date: s.date, value: cents(cumul) }; });
+  const depense = cents(depenseSeances + depenseAbo);
+  return {
+    n: seances.length,
+    nAbonnement: seances.filter(s => s.mode === 'abonnement').length,
+    depense, depenseSeances: cents(depenseSeances), depenseAbonnement: cents(depenseAbo),
+    coutMoyen: seances.length ? cents(depense / seances.length) : null,
+    economise: cents(economise),
+    reste: cents(Math.max(0, cfg.prixRaquette - economise)),
+    pct: Math.min(100, Math.round(economise / cfg.prixRaquette * 100)),
+    rentabilise: economise >= cfg.prixRaquette,
+    courbe
+  };
+}
+
+// Carte « Abonnement » : cycle en cours et cumul depuis le début, comparés au paiement à la séance.
+function statsAbonnement(state, now) {
+  now = now || new Date();
+  const j = state.jeu, cfg = j.config, today = dayKey(now);
+  const abo = abonnementActif(state, today);
+  const res = { abo, cycle: null, cumul: null };
+  if (abo) {
+    const cycle = cycleDe(abo, today), n = seancesDuCycle(state, abo, cycle).length;
+    const seuil = Math.ceil(cents(abo.prixMensuel / cfg.prixDefaut));
+    Object.assign(res, {
+      cycle, prixMensuel: abo.prixMensuel, seancesJouees: n, seancesIncluses: abo.seancesIncluses || null,
+      coutMoyen: n ? cents(abo.prixMensuel / n) : null,
+      coutProchaine: cents(abo.prixMensuel / (n + 1)),
+      coutALaSeance: cents(n * cfg.prixDefaut),
+      ecart: cents(n * cfg.prixDefaut - abo.prixMensuel),
+      seuilRentabilite: seuil,
+      restantPourRentabilite: Math.max(0, seuil - n)
+    });
+  }
+  if (j.abonnements.length) {
+    const paye = j.abonnements.reduce((t, a) => t + cyclesPayes(state, a, now).length * a.prixMensuel, 0);
+    const n = j.seances.filter(s => s.mode === 'abonnement').length;
+    res.cumul = { paye: cents(paye), seances: n, coutALaSeance: cents(n * cfg.prixDefaut), ecart: cents(n * cfg.prixDefaut - paye), coutMoyen: n ? cents(paye / n) : null };
+  }
+  return res;
+}
+
+// Vérifie une période avant de l'enregistrer : renvoie un message d'erreur, ou null.
+function verifierAbonnement(state, abo, ignoreId) {
+  const re = /^\d{4}-\d{2}-\d{2}$/;
+  if (!re.test(abo.debut || '')) return 'Date de début invalide.';
+  if (abo.fin && (!re.test(abo.fin) || abo.fin < abo.debut)) return 'La date de fin doit suivre la date de début.';
+  if (!(abo.prixMensuel > 0)) return 'Le prix mensuel doit être positif.';
+  if (abo.seancesIncluses !== null && abo.seancesIncluses !== undefined && !(abo.seancesIncluses >= 1 && Number.isInteger(abo.seancesIncluses))) return 'Le nombre de séances incluses doit être un entier (ou vide pour illimité).';
+  const fin = abo.fin || '9999-12-31';
+  const chevauche = state.jeu.abonnements.some(a => a.id !== ignoreId && a.debut <= fin && abo.debut <= (a.fin || '9999-12-31'));
+  return chevauche ? 'Cette période chevauche un autre abonnement.' : null;
+}
+
+// ───────── Reprise des données de l'ancienne app MonPadel ─────────
+// Convertit le contenu brut de monpadel_sessions / monpadel_config. Rien n'est jeté :
+// une entrée illisible part dans aVerifier avec son contenu d'origine.
+function normaliserMonPadel(rawSessions, rawConfig) {
+  const out = { seances: [], aVerifier: [], config: null, prixDefaut: null, erreurs: [] };
+  let list = [];
+  if (rawSessions !== null && rawSessions !== undefined) {
+    try { list = JSON.parse(rawSessions); } catch (e) { list = null; }
+    if (!Array.isArray(list)) { out.erreurs.push('sessions'); list = []; }
+  }
+  list.forEach((x, i) => {
+    const id = x && (typeof x.id === 'number' || (typeof x.id === 'string' && x.id)) ? x.id : 'mp-' + i;
+    const date = x && typeof x.date === 'string' ? x.date.slice(0, 10) : '';
+    const prix = x ? toNum(x.price) : NaN;
+    const ok = /^\d{4}-\d{2}-\d{2}$/.test(date) && !isNaN(Date.parse(date)) && isFinite(prix) && prix >= 0;
+    if (ok) out.seances.push({ id, date, prix, location: !!x.rental, mode: 'seance' });
+    else out.aVerifier.push({ id, brut: x === undefined ? null : x });
+  });
+  if (rawConfig !== null && rawConfig !== undefined) {
+    try {
+      const c = JSON.parse(rawConfig) || {}, cfg = {};
+      if (toNum(c.racketPrice) > 0) cfg.prixRaquette = toNum(c.racketPrice);
+      if (toNum(c.savingPerSession) > 0) cfg.economieParSeance = toNum(c.savingPerSession);
+      out.config = cfg;
+    } catch (e) { out.erreurs.push('config'); }
+  }
+  const tri = out.seances.slice().sort(cmpSeance);
+  if (tri.length) out.prixDefaut = tri[tri.length - 1].prix;
+  return out;
+}
+
+// Fusionne par id, sans doublon. Un id déjà repris (même supprimé depuis) n'est jamais réimporté.
+// La config n'est appliquée qu'à la première reprise.
+function fusionMonPadel(state, norm, quand) {
+  normaliserEtat(state);
+  const m = state.migrations.monpadel;
+  const vus = new Set(((m && m.ids) || []).map(String));
+  state.jeu.seances.forEach(s => vus.add(String(s.id)));
+  state.jeu.aVerifier.forEach(s => vus.add(String(s.id)));
+  const ajoutees = norm.seances.filter(s => !vus.has(String(s.id)));
+  const aVerifier = norm.aVerifier.filter(s => !vus.has(String(s.id)));
+  ajoutees.forEach(s => state.jeu.seances.push(s));
+  aVerifier.forEach(s => state.jeu.aVerifier.push(s));
+  if (!m) {
+    if (norm.config) Object.assign(state.jeu.config, norm.config);
+    if (norm.prixDefaut !== null) state.jeu.config.prixDefaut = norm.prixDefaut;
+  }
+  const ids = ((m && m.ids) || []).concat(ajoutees.map(s => s.id), aVerifier.map(s => s.id));
+  state.migrations.monpadel = { date: (m && m.date) || quand, ids, derniere: quand };
+  return { ajoutees: ajoutees.length, aVerifier: aVerifier.length };
 }
 
 // ───────── Questionnaire → scores ─────────
@@ -754,7 +954,10 @@ const ENGINE = {
   recentGene, matchYesterday, consecutiveDays, weekLoad, safetyContext, isEligible,
   evaluateExo, updateExoStates, generateSession,
   programStatus, programSession, advanceProgram,
-  matchTrends, diagnose, findDiagnostic, weeklyGoal, records, BADGES, badges, coachReply
+  matchTrends, diagnose, findDiagnostic, weeklyGoal, records, BADGES, badges, coachReply,
+  // jeu, raquette, abonnement, reprise MonPadel
+  JEU_CONFIG, emptyJeu, normaliserEtat, ajouterMois, cycleDe, cyclesAbonnement, abonnementActif, seancesDuCycle,
+  coutSeance, modeSaisie, jeuStats, statsAbonnement, verifierAbonnement, normaliserMonPadel, fusionMonPadel
 };
 if (typeof module !== 'undefined' && module.exports) module.exports = ENGINE;
 else root.PADEL_ENGINE = ENGINE;
