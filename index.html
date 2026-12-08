@@ -93,7 +93,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .progress-dots{display:flex;gap:4px;margin-bottom:1rem}
 .progress-dots i{flex:1;height:4px;border-radius:4px;background:var(--line)}
 .progress-dots i.on{background:var(--accent)}
-.toast{position:fixed;left:50%;bottom:calc(5.5rem + var(--safe-b));transform:translateX(-50%);background:#22324f;border:1px solid #3a5078;padding:.7rem 1rem;border-radius:14px;z-index:60;max-width:92vw;box-shadow:0 10px 30px rgba(0,0,0,.4);font-size:.92rem}
+.toast{position:fixed;left:50%;bottom:calc(5.5rem + var(--safe-b));transform:translateX(-50%);background:#22324f;border:1px solid #3a5078;padding:.7rem 1rem;border-radius:14px;z-index:80;max-width:92vw;box-shadow:0 10px 30px rgba(0,0,0,.4);font-size:.92rem}
 .chat{display:flex;flex-direction:column;gap:.6rem}
 .msg{max-width:88%;padding:.7rem .9rem;border-radius:16px;white-space:pre-wrap}
 .msg.me{align-self:flex-end;background:var(--accent);color:var(--accent-ink);border-bottom-right-radius:4px}
@@ -124,6 +124,18 @@ details summary{cursor:pointer;font-weight:650;padding:.3rem 0}
 .modal .box{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:1.1rem;width:100%;max-width:460px}
 .modal .box p{margin:0 0 .9rem}
 .modal .box .btn{width:100%;margin-top:.5rem}
+.modal .box h3{margin-bottom:.2rem}
+/* Jeu : anneau d'amortissement, séances payées, abonnement */
+.ring{position:relative;width:170px;height:170px;margin:.2rem auto .5rem}
+.ring svg{transform:rotate(-90deg);display:block}
+.ring .bg{fill:none;stroke:var(--bg2);stroke-width:12}
+.ring .fg{fill:none;stroke:var(--accent);stroke-width:12;stroke-linecap:round;transition:stroke-dashoffset .8s cubic-bezier(.4,0,.2,1)}
+.ring .lbl{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.ring .lbl b{font-size:2.1rem;font-weight:800;line-height:1;font-variant-numeric:tabular-nums}
+.ring .lbl span{font-size:.8rem;color:var(--muted);margin-top:.25rem}
+.kpis.k4{grid-template-columns:repeat(2,1fr)}
+.prix{font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
+.raw{font:12px/1.4 ui-monospace,Menlo,monospace;background:var(--bg2);border-radius:8px;padding:.4rem .5rem;overflow-x:auto;white-space:pre-wrap;word-break:break-all;margin:.3rem 0}
 </style>
 </head>
 <body>
@@ -136,7 +148,7 @@ details summary{cursor:pointer;font-weight:650;padding:.3rem 0}
 <nav class="tabs" id="tabs">
   <a href="#/accueil" data-tab="accueil"><span class="ic">🏠</span>Accueil</a>
   <a href="#/entrainer" data-tab="entrainer"><span class="ic">🎾</span>Entraîner</a>
-  <a href="#/matchs" data-tab="matchs"><span class="ic">📋</span>Matchs</a>
+  <a href="#/jeu" data-tab="jeu"><span class="ic">🏟️</span>Jeu</a>
   <a href="#/progres" data-tab="progres"><span class="ic">📈</span>Progrès</a>
   <a href="#/coach" data-tab="coach"><span class="ic">💬</span>Coach</a>
 </nav>
@@ -153,10 +165,12 @@ const VERSION = '0.1.0';
 // ═════════ Stockage (une seule porte d'entrée : pourra passer à Firestore) ═════════
 const Store = {
   KEY: 'padelcoach.v1',
+  raw() { try { return localStorage.getItem(this.KEY); } catch (e) { return null; } },
   load() { try { const raw = localStorage.getItem(this.KEY); return raw ? JSON.parse(raw) : null; } catch (e) { return null; } },
   save(s) { try { localStorage.setItem(this.KEY, JSON.stringify(s)); return true; } catch (e) { toast('Sauvegarde impossible sur cet appareil.'); return false; } }
 };
-let S = Object.assign(E.emptyState(), Store.load() || {});
+// normaliserEtat complète un état plus ancien (v1, ou v2 sans abonnement) sans rien écraser.
+let S = E.normaliserEtat(Object.assign(E.emptyState(), Store.load() || {}));
 function save() { Store.save(S); }
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
@@ -173,10 +187,17 @@ const $ = sel => document.querySelector(sel);
 const sk = c => (D.SKILLS[c] ? D.SKILLS[c].nom : c);
 const exo = id => E.exoById(D, id);
 const pct = v => Math.round(v * 100) + ' %';
-const fmtDate = d => new Date(d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
-const fmtDateLong = d => new Date(d).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+// Une date 'AAAA-MM-JJ' est lue en heure locale (new Date('2026-03-15') la lirait en UTC).
+const toDate = d => (typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) ? new Date(d + 'T00:00:00') : new Date(d));
+const fmtDate = d => toDate(d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+const fmtDateLong = d => toDate(d).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+const fmtJour = d => toDate(d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
+const fmtEur = v => (v === null || v === undefined || isNaN(v) ? '—' : Number(v).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' }));
+const num = v => parseFloat(String(v === undefined || v === null ? '' : v).replace(',', '.'));
+const plur = (n, mot) => n + ' ' + mot + (n > 1 ? 's' : '');
 function fmtVal(mesure, v) {
   if (v === null || v === undefined) return '—';
+  if (mesure === 'euros') return fmtEur(v);
   if (mesure === 'taux') return pct(v);
   if (mesure === 'serie') return v + ' de suite';
   if (mesure === 'chrono') return v + ' s';
@@ -315,24 +336,34 @@ function schemaSVG(sc) {
   return '';
 }
 
-function lineChart(points, mesure) {
+// opts.cible : ligne d'objectif en pointillés (ex. prix de la raquette pour la mesure 'euros').
+function lineChart(points, mesure, opts) {
   if (!points.length) return '<p class="muted small">Pas encore de résultats.</p>';
-  const W = 320, H = 170, L = 38, R = 10, T = 12, B = 28;
+  opts = opts || {};
+  const W = 320, H = 170, L = 40, R = 10, T = 12, B = 28;
   const vals = points.map(p => p.value);
   let min = Math.min.apply(null, vals), max = Math.max.apply(null, vals);
-  if (mesure === 'taux') { min = 0; max = 1; } else { min = Math.min(0, min); max = max === min ? max + 1 : max * 1.1; }
+  if (mesure === 'taux') { min = 0; max = 1; }
+  else if (mesure === 'euros') { min = 0; max = Math.max(max, opts.cible || 0) * 1.1 || 1; }
+  else { min = Math.min(0, min); max = max === min ? max + 1 : max * 1.1; }
   const x = i => L + (points.length === 1 ? (W - L - R) / 2 : i * (W - L - R) / (points.length - 1));
   const y = v => T + (1 - (v - min) / (max - min)) * (H - T - B);
   let s = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Courbe de progression">';
   [0, 0.5, 1].forEach(f => {
     const v = min + f * (max - min), yy = y(v);
     s += '<line x1="' + L + '" y1="' + yy + '" x2="' + (W - R) + '" y2="' + yy + '" stroke="#26344f"/>';
-    s += '<text x="' + (L - 6) + '" y="' + (yy + 4) + '" fill="#8d9bb5" font-size="10" text-anchor="end">' + (mesure === 'taux' ? Math.round(v * 100) + '%' : Math.round(v)) + '</text>';
+    s += '<text x="' + (L - 6) + '" y="' + (yy + 4) + '" fill="#8d9bb5" font-size="10" text-anchor="end">' + (mesure === 'taux' ? Math.round(v * 100) + '%' : mesure === 'euros' ? Math.round(v) + ' €' : Math.round(v)) + '</text>';
   });
+  if (opts.cible) {
+    const yc = y(opts.cible);
+    s += '<line x1="' + L + '" y1="' + yc + '" x2="' + (W - R) + '" y2="' + yc + '" stroke="#ff6f6f" stroke-width="1.5" stroke-dasharray="6 4" opacity=".75"/>';
+    s += '<text x="' + (W - R) + '" y="' + (yc - 5) + '" fill="#ff9c9c" font-size="10" text-anchor="end">objectif ' + esc(fmtVal(mesure, opts.cible)) + '</text>';
+  }
   s += '<polyline fill="none" stroke="#c6f35e" stroke-width="2.5" points="' + points.map((p, i) => x(i) + ',' + y(p.value)).join(' ') + '"/>';
+  const r = points.length > 20 ? 2.5 : 4.5;
   points.forEach((p, i) => {
     const tired = p.fatigue >= 4;
-    s += '<circle cx="' + x(i) + '" cy="' + y(p.value) + '" r="4.5" fill="' + (tired ? '#0b1220' : '#c6f35e') + '" stroke="#c6f35e" stroke-width="2"><title>' + fmtDate(p.date) + ' : ' + fmtVal(mesure, p.value) + (tired ? ' (fatigué)' : '') + '</title></circle>';
+    s += '<circle cx="' + x(i) + '" cy="' + y(p.value) + '" r="' + r + '" fill="' + (tired ? '#0b1220' : '#c6f35e') + '" stroke="#c6f35e" stroke-width="2"><title>' + fmtDate(p.date) + ' : ' + fmtVal(mesure, p.value) + (tired ? ' (fatigué)' : '') + '</title></circle>';
   });
   const first = points[0], last = points[points.length - 1];
   s += '<text x="' + L + '" y="' + (H - 8) + '" fill="#8d9bb5" font-size="10">' + fmtDate(first.date) + '</text>';
@@ -347,11 +378,13 @@ function render() {
   let page = parts[0] || 'accueil';
   const arg = parts.slice(1).join('/');
   const needsProfile = !S.profil || !S.quest;
-  if (needsProfile && ['onboarding', 'donnees', 'menu'].indexOf(page) < 0) page = 'onboarding';
+  // Sans profil : les séances payées (reprises de l'ancienne MonPadel) restent accessibles ; le coaching attend le questionnaire.
+  if (needsProfile && ['onboarding', 'donnees', 'menu', 'jeu', 'reglages-jeu', 'glossaire', 'filmer', 'apropos'].indexOf(page) < 0) page = jeuNonVide() && page === 'accueil' ? 'jeu' : 'onboarding';
+  if (needsProfile && page === 'jeu' && arg === 'matchs') page = 'onboarding';
   const fn = ROUTES[page] || ROUTES.accueil;
   svgN = 0;
   $('#view').innerHTML = fn(arg);
-  const tabOf = { accueil: 'accueil', entrainer: 'entrainer', seance: 'entrainer', exo: 'entrainer', programme: 'entrainer', diag: 'entrainer', fin: 'accueil', bilan: 'accueil', matchs: 'matchs', match: 'matchs', progres: 'progres', badges: 'progres', coach: 'coach' };
+  const tabOf = { accueil: 'accueil', entrainer: 'entrainer', seance: 'entrainer', exo: 'entrainer', programme: 'entrainer', diag: 'entrainer', fin: 'accueil', bilan: 'accueil', jeu: 'jeu', 'reglages-jeu': 'jeu', matchs: 'jeu', match: 'jeu', progres: 'progres', badges: 'progres', coach: 'coach' };
   document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === tabOf[page]));
   $('#tabs').style.display = page === 'onboarding' ? 'none' : 'flex';
   if (page === 'coach') { const c = $('#coachInput'); const v = $('#view'); window.scrollTo(0, document.body.scrollHeight); if (c && !matchMedia('(hover:none)').matches) c.focus(); }
@@ -506,6 +539,12 @@ ROUTES.accueil = function () {
     '<div class="bar" style="margin:.6rem 0"><i style="width:' + Math.min(100, wg.count / wg.goal * 100) + '%"></i></div>' +
     '<p class="small">' + wg.count + '/' + wg.goal + ' séances' + (wg.count >= wg.goal ? ' — objectif atteint ✅' : '') + '</p>' +
     '<div class="kpis"><div class="kpi"><b>' + wl.minutes + '</b><span>minutes</span></div><div class="kpi"><b>' + wl.matchs + '</b><span>matchs</span></div><div class="kpi"><b>' + safety.joursConsecutifs + '</b><span>jours d\'affilée</span></div></div></div>';
+  if (jeuNonVide()) {
+    const js = E.jeuStats(S, now);
+    h += '<a class="card" style="display:block;text-decoration:none;color:inherit" href="#/jeu"><div class="row between"><h3 style="margin:0">🎾 Ta raquette</h3><span class="badge acc">' + js.pct + ' %</span></div>' +
+      '<div class="bar" style="margin:.6rem 0"><i style="width:' + js.pct + '%"></i></div>' +
+      '<p class="small muted" style="margin:0">' + (js.rentabilise ? 'Rentabilisée 🎉' : 'Amortie à ' + js.pct + ' %') + ' · ' + plur(js.n, 'séance') + ' · ' + fmtEur(js.depense) + ' dépensés</p></a>';
+  }
   h += '<div class="card"><h3>Tes priorités</h3>' + prio.map(p => priorityTrack(p)).join('') + '</div>';
   h += '<div class="card"><h3>Demande au coach</h3><form class="row" data-form="coach-quick"><input type="text" name="q" placeholder="J\'ai 15 minutes et un mur…"><button class="btn primary sm" type="submit">OK</button></form></div>';
   return h;
@@ -834,7 +873,7 @@ ROUTES.bilan = function () {
 // ───────── Matchs ─────────
 ROUTES.matchs = function () {
   const tr = E.matchTrends(S, D);
-  let h = '<div class="row between"><h1>Matchs</h1><a class="btn primary sm" href="#/match/new">+ Noter un match</a></div>';
+  let h = segJeu('matchs') + '<div class="row between"><h1>Matchs</h1><a class="btn primary sm" href="#/match/new">+ Noter un match</a></div>';
   if (!tr.assez) h += '<div class="card"><p class="small">Tendances disponibles à partir de 3 matchs notés (' + tr.n + '/3). Rien n\'est inventé : tout vient de ce que tu saisis.</p></div>';
   else {
     h += '<div class="card hero"><h3>Tendances</h3><p class="small muted">Sur tes ' + tr.nAnalyses + ' derniers matchs · ' + tr.victoires + ' victoire(s) sur ' + tr.n + ' au total' + (tr.ressentiMoyen ? ' · ressenti moyen ' + String(tr.ressentiMoyen).replace('.', ',') + '/5' : '') + '</p>' +
@@ -869,6 +908,153 @@ ROUTES.match = function (id) {
   h += '<div class="card"><label class="f">Ressenti (1 → 5)</label><div class="chips">' + [1, 2, 3, 4, 5].map(n => chip('ressenti', n, String(n))).join('') + '</div><label class="f">Commentaire</label><textarea data-m="commentaire">' + esc(m.commentaire) + '</textarea></div>';
   h += '<button class="btn primary block" data-act="m-save">Enregistrer</button>';
   if (m.id) h += '<button class="btn danger block" style="margin-top:.6rem" data-act="m-del">Supprimer ce match</button>';
+  return h;
+};
+
+// ───────── Jeu : séances payées, raquette, abonnement ─────────
+function jeuNonVide() { return !!(S.jeu.seances.length || S.jeu.abonnements.length || S.jeu.aVerifier.length); }
+function segJeu(on) {
+  if (!S.profil) return '';
+  return '<div class="seg"><a href="#/jeu" class="' + (on === 'seances' ? 'on' : '') + '">Séances & raquette</a><a href="#/jeu/matchs" class="' + (on === 'matchs' ? 'on' : '') + '">Matchs notés</a></div>';
+}
+const kpi = (v, l) => '<div class="kpi"><b>' + v + '</b><span>' + l + '</span></div>';
+const triRecent = (a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : String(b.id).localeCompare(String(a.id)));
+
+ROUTES.jeu = function (arg) {
+  if (arg === 'matchs') return ROUTES.matchs();
+  const now = new Date(), st = E.jeuStats(S, now), cfg = S.jeu.config;
+  const C = 2 * Math.PI * 74;
+  let h = segJeu('seances');
+  if (!S.profil) h += '<div class="card hero"><p class="small" style="margin:0">Tes séances sont là. <b>Fais le questionnaire (3 min)</b> pour débloquer le coaching : séances, programmes, diagnostic.</p><a class="btn primary block" style="margin-top:.7rem" href="#/onboarding">Commencer le questionnaire</a></div>';
+  if (S.jeu.aVerifier.length) h += '<div class="card warn"><p class="small" style="margin:0">⚠️ ' + plur(S.jeu.aVerifier.length, 'séance') + ' de l\'ancienne app ' + (S.jeu.aVerifier.length > 1 ? 'sont illisibles' : 'est illisible') + ' (date ou prix). <a href="#/reglages-jeu">Voir et vérifier</a></p></div>';
+  h += '<div class="card"><div class="ring"><svg viewBox="0 0 170 170" width="170" height="170" role="img" aria-label="Raquette amortie à ' + st.pct + ' %"><circle class="bg" cx="85" cy="85" r="74"/><circle class="fg" cx="85" cy="85" r="74" stroke-dasharray="' + C.toFixed(2) + '" stroke-dashoffset="' + (C * (1 - st.pct / 100)).toFixed(2) + '"/></svg>' +
+    '<div class="lbl"><b>' + st.pct + ' %</b><span>' + fmtEur(st.economise) + ' / ' + fmtEur(cfg.prixRaquette) + '</span></div></div>' +
+    '<p style="text-align:center;margin:0 0 .8rem">' + (st.rentabilise ? '<span class="badge acc">🎉 Raquette rentabilisée !</span>' : '<span class="small muted">Amortissement de ta raquette</span>') + '</p>' +
+    '<div class="kpis k4">' + kpi(st.n, 'séances') + kpi(fmtEur(st.depense), 'dépensé') + kpi(fmtEur(st.economise), 'économisé') + kpi(fmtEur(st.reste), 'reste à amortir') + '</div>' +
+    (st.coutMoyen !== null ? '<p class="tiny muted" style="text-align:center;margin:.6rem 0 0">Coût moyen : ' + fmtEur(st.coutMoyen) + ' par séance' + (st.nAbonnement ? ' (abonnement compris)' : '') + '</p>' : '') +
+    '<button class="btn primary block" style="margin-top:.8rem" data-act="jeu-add">+ Séance payée</button></div>';
+  h += carteAbonnement(now);
+  h += '<div class="card"><h3>Économie cumulée</h3>' + (st.courbe.length >= 2 ? lineChart(st.courbe, 'euros', { cible: cfg.prixRaquette }) : '<p class="small muted">Ajoute au moins deux séances pour voir la courbe.</p>') + '</div>';
+  const list = S.jeu.seances.slice().sort(triRecent);
+  h += '<div class="card"><div class="row between"><h3 style="margin:0">Historique</h3><span class="badge">' + list.length + '</span></div>' +
+    (list.length ? list.map((s, i) => '<div class="list-item"><div class="grow"><b class="small">' + esc(fmtJour(s.date)) + '</b> ' +
+      (s.mode === 'abonnement' ? '<span class="badge blue">ABONNEMENT</span> ' : '') + (s.location ? '<span class="badge warn">LOCATION</span> ' : '') +
+      '<div class="tiny muted">Séance n° ' + (list.length - i) + (s.location ? ' · pas d\'économie' : '') + (s.matchId ? ' · <a href="#/match/' + esc(s.matchId) + '">match noté</a>' : '') + '</div></div>' +
+      '<span class="prix">' + fmtEur(E.coutSeance(S, s)) + '</span><button class="btn sm ghost" data-act="jeu-del" data-id="' + esc(s.id) + '" aria-label="Supprimer la séance du ' + esc(fmtJour(s.date)) + '">🗑</button></div>').join('')
+      : '<p class="small muted">Aucune séance enregistrée.</p>') + '</div>';
+  h += '<a class="btn block" href="#/reglages-jeu">⚙️ Réglages raquette & abonnement</a>';
+  return h;
+};
+
+// Carte « Abonnement » : cycle en cours, coût moyen, comparaison avec le paiement à la séance.
+function carteAbonnement(now) {
+  if (!S.jeu.abonnements.length) return '';
+  const a = E.statsAbonnement(S, now), pd = S.jeu.config.prixDefaut;
+  let h = '<div class="card" id="carteAbo"><div class="row between"><h3 style="margin:0">🎫 Abonnement</h3>';
+  if (a.abo) {
+    h += '<span class="badge blue">' + a.seancesJouees + (a.seancesIncluses ? ' / ' + a.seancesIncluses : ' · illimité') + '</span></div>' +
+      '<p class="small muted">Cycle du ' + esc(fmtDate(a.cycle.debut)) + ' au ' + esc(fmtDate(a.cycle.fin)) + ' · ' + fmtEur(a.prixMensuel) + ' par mois</p>' +
+      (a.seancesJouees ? '<p>Coût moyen ce cycle : <b>' + fmtEur(a.coutMoyen) + '</b> par séance</p>' : '<p>Ta 1re séance de ce cycle te coûtera <b>' + fmtEur(a.prixMensuel) + '</b>.</p>') +
+      '<p class="small">À la séance, tu aurais payé ' + fmtEur(a.coutALaSeance) + ' (' + a.seancesJouees + ' × ' + fmtEur(pd) + ').</p>' +
+      (a.ecart > 0 ? '<p class="banner prog">✅ Rentable : ' + fmtEur(a.ecart) + ' économisés ce cycle.</p>'
+        : a.ecart === 0 ? '<p class="banner prog">À l\'équilibre ce cycle.</p>'
+        : '<p class="banner simp">Encore ' + plur(a.restantPourRentabilite, 'séance') + ' pour être rentable ce cycle.</p>');
+  } else h += '</div><p class="small muted">Aucun abonnement en cours.</p>';
+  if (a.cumul) h += '<p class="tiny muted" style="margin-bottom:0">Depuis le début : ' + fmtEur(a.cumul.paye) + ' payés pour ' + plur(a.cumul.seances, 'séance') + ' (' + fmtEur(a.cumul.coutALaSeance) + ' à la séance) · ' + (a.cumul.ecart >= 0 ? 'gain ' : 'surcoût ') + fmtEur(Math.abs(a.cumul.ecart)) + '</p>';
+  return h + '</div>';
+}
+
+// Fenêtre d'ajout d'une séance payée. Le champ prix disparaît si la date tombe dans un abonnement (quota non atteint).
+function seanceModal(init) {
+  return new Promise(res => {
+    const f = Object.assign({ date: E.dayKey(new Date()), location: false, prix: S.jeu.config.prixDefaut }, init || {});
+    const m = document.createElement('div');
+    m.className = 'modal'; m.id = 'seanceModal';
+    const draw = () => {
+      const ms = E.modeSaisie(S, f.date);
+      m.innerHTML = '<div class="box" role="dialog" aria-modal="true" aria-labelledby="smT"><h3 id="smT">Séance payée</h3>' +
+        '<label class="f" for="smDate">Date</label><input type="date" id="smDate" value="' + esc(f.date) + '">' +
+        (ms.mode === 'abonnement'
+          ? '<p class="banner prog" id="smAbo">🎫 Abonnement : ' + fmtEur(ms.coutSiAjout) + ' par séance ce cycle avec celle-ci (' + (ms.n + 1) + (ms.abo.seancesIncluses ? ' / ' + ms.abo.seancesIncluses : '') + ')</p>'
+          : '<label class="f" for="smPrix">Prix de la séance (€)' + (ms.horsForfait ? ' <span class="badge warn">hors forfait</span>' : '') + '</label><input type="number" id="smPrix" inputmode="decimal" min="0" step="0.5" value="' + esc(f.prix) + '">' +
+            (ms.horsForfait ? '<p class="tiny muted">Les ' + ms.abo.seancesIncluses + ' séances incluses de ce cycle sont déjà jouées.</p>' : '')) +
+        '<label class="toggle"><span class="small">🔑 Location de raquette <span class="muted">(pas d\'économie)</span></span><span class="sw"><input type="checkbox" id="smLoc"' + (f.location ? ' checked' : '') + '><span></span></span></label>' +
+        '<button class="btn primary" data-sm="ok">Ajouter la séance</button><button class="btn ghost" data-sm="no">Annuler</button></div>';
+    };
+    draw();
+    const close = v => { m.remove(); res(v); };
+    m.addEventListener('change', e => {
+      if (e.target.id === 'smDate' && e.target.value) { f.date = e.target.value; draw(); }
+      else if (e.target.id === 'smLoc') f.location = e.target.checked;
+    });
+    m.addEventListener('input', e => { if (e.target.id === 'smPrix') f.prix = e.target.value; });
+    m.addEventListener('click', e => {
+      if (e.target === m) return close(null);
+      const b = e.target.closest('[data-sm]');
+      if (!b) return;
+      if (b.dataset.sm === 'no') return close(null);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date)) return toast('Choisis une date.');
+      const ms = E.modeSaisie(S, f.date);
+      if (ms.mode === 'abonnement') return close({ date: f.date, location: f.location, mode: 'abonnement', abonnementId: ms.abo.id });
+      const p = num(f.prix);
+      if (!(p >= 0)) return toast('Prix invalide.');
+      close({ date: f.date, location: f.location, mode: 'seance', prix: p });
+    });
+    document.body.appendChild(m);
+  });
+}
+function ajouterSeancePayee(v, extra) {
+  const s = Object.assign({ id: uid(), date: v.date, location: !!v.location, mode: v.mode },
+    v.mode === 'abonnement' ? { abonnementId: v.abonnementId } : { prix: v.prix }, extra || {});
+  S.jeu.seances.push(s);
+  save();
+  return s;
+}
+// Une séance qui quitte l'abonnement retrouve son ancien prix, sinon le prix habituel.
+function sortirAbonnement(s) {
+  s.mode = 'seance';
+  s.prix = typeof s.prixAvantAbonnement === 'number' ? s.prixAvantAbonnement : S.jeu.config.prixDefaut;
+  delete s.abonnementId; delete s.prixAvantAbonnement;
+}
+// Petite fenêtre avec un champ date (Terminer une période).
+function demanderDate(msg, def, okLabel) {
+  return new Promise(res => {
+    const m = document.createElement('div');
+    m.className = 'modal';
+    m.innerHTML = '<div class="box" role="dialog" aria-modal="true"><p>' + esc(msg) + '</p><input type="date" id="ddDate" value="' + esc(def) + '"><button class="btn primary" data-dd="ok">' + esc(okLabel || 'Valider') + '</button><button class="btn ghost" data-dd="no">Annuler</button></div>';
+    m.addEventListener('click', e => {
+      if (e.target === m) { m.remove(); return res(null); }
+      const b = e.target.closest('[data-dd]');
+      if (!b) return;
+      const v = m.querySelector('#ddDate').value;
+      m.remove(); res(b.dataset.dd === 'ok' && v ? v : null);
+    });
+    document.body.appendChild(m);
+  });
+}
+
+ROUTES['reglages-jeu'] = function () {
+  const c = S.jeu.config, today = E.dayKey(new Date());
+  let h = '<a href="#/jeu" class="small">‹ Jeu</a><h1 style="margin-top:.5rem">Réglages raquette & abonnement</h1>';
+  h += '<div class="card"><h3>Raquette</h3><label class="f" for="jcR">Prix de la raquette (€)</label><input type="number" id="jcR" inputmode="decimal" min="1" step="1" value="' + esc(c.prixRaquette) + '">' +
+    '<label class="f" for="jcE">Économie par séance avec ta raquette (€)</label><input type="number" id="jcE" inputmode="decimal" min="0.5" step="0.5" value="' + esc(c.economieParSeance) + '">' +
+    '<label class="f" for="jcP">Prix habituel d\'une séance (€)</label><input type="number" id="jcP" inputmode="decimal" min="0" step="0.5" value="' + esc(c.prixDefaut) + '">' +
+    '<p class="tiny muted">Prérempli à chaque séance payée ; sert aussi à comparer l\'abonnement au paiement à la séance.</p><button class="btn primary block" style="margin-top:.4rem" data-act="jc-save">Enregistrer</button></div>';
+  const abos = S.jeu.abonnements.slice().sort((a, b) => (a.debut < b.debut ? 1 : -1));
+  h += '<div class="card"><h3>Abonnement au club</h3>' + (abos.length ? abos.map(a => {
+    const n = S.jeu.seances.filter(s => s.abonnementId === a.id).length;
+    const etat = a.debut > today ? '<span class="badge">à venir</span>' : !a.fin || a.fin >= today ? '<span class="badge acc">en cours</span>' : '<span class="badge">terminé</span>';
+    return '<div class="list-item" style="display:block"><div class="row between"><b class="small">Du ' + esc(fmtJour(a.debut)) + (a.fin ? ' au ' + esc(fmtJour(a.fin)) : ', sans fin') + '</b>' + etat + '</div>' +
+      '<p class="tiny muted">' + fmtEur(a.prixMensuel) + ' par mois · ' + (a.seancesIncluses ? a.seancesIncluses + ' séances incluses' : 'illimité') + ' · ' + plur(n, 'séance') + ' jouée' + (n > 1 ? 's' : '') + '</p>' +
+      '<div class="grid2">' + (!a.fin || a.fin >= today ? '<button class="btn sm" data-act="abo-fin" data-id="' + esc(a.id) + '">Terminer</button>' : '<span></span>') + '<button class="btn sm danger" data-act="abo-del" data-id="' + esc(a.id) + '">Supprimer</button></div></div>';
+  }).join('') : '<p class="small muted">Aucune période d\'abonnement.</p>') + '</div>';
+  h += '<div class="card"><h3>Ajouter une période</h3><div class="grid2"><div><label class="f" for="abD">Début</label><input type="date" id="abD" value="' + today + '"></div><div><label class="f" for="abF">Fin (facultatif)</label><input type="date" id="abF"></div></div>' +
+    '<div class="grid2"><div><label class="f" for="abP">Prix mensuel (€)</label><input type="number" id="abP" inputmode="decimal" min="1" step="0.5" placeholder="45"></div><div><label class="f" for="abN">Séances incluses / mois</label><input type="number" id="abN" inputmode="numeric" min="1" step="1" placeholder="illimité"></div></div>' +
+    '<p class="tiny muted">Le mois d\'abonnement court à partir du jour de début (du 15 au 14, par exemple) et chaque mois commencé compte en entier. Au-delà des séances incluses, la séance est payée à part.</p><button class="btn primary block" data-act="abo-add">Ajouter la période</button></div>';
+  if (S.jeu.aVerifier.length) {
+    h += '<div class="card warn"><h3>À vérifier</h3><p class="small">Ces séances de l\'ancienne app n\'ont pas pu être lues. Recrée-les avec « + Séance payée » si besoin : elles restent aussi dans la copie de secours.</p>' +
+      S.jeu.aVerifier.map((x, i) => '<div class="list-item"><pre class="raw grow">' + esc(JSON.stringify(x.brut)) + '</pre><button class="btn sm ghost" data-act="av-del" data-i="' + i + '" aria-label="Retirer de la liste">✕</button></div>').join('') + '</div>';
+  }
   return h;
 };
 
@@ -1061,6 +1247,68 @@ const A = {
   // coach
   'coach-ex': d => { coachAsk(d.v); rerender(); window.scrollTo(0, document.body.scrollHeight); },
   'coach-act': d => { const m = ui.coach[+d.m]; if (m && m.actions[+d.a]) runCoachAction(m.actions[+d.a]); },
+  // jeu : séances payées
+  'jeu-add': () => seanceModal().then(v => {
+    if (!v) return;
+    ajouterSeancePayee(v);
+    toast(v.mode === 'abonnement' ? 'Séance d\'abonnement ajoutée ✓' : 'Séance ajoutée ✓');
+    rerender();
+  }),
+  'jeu-del': d => {
+    const s = S.jeu.seances.find(x => String(x.id) === d.id);
+    if (!s) return;
+    ask('Supprimer la séance du ' + fmtJour(s.date) + ' ?', 'Supprimer', true).then(ok => {
+      if (!ok) return;
+      S.jeu.seances = S.jeu.seances.filter(x => x !== s); save(); rerender();
+    });
+  },
+  'jc-save': () => {
+    const r = num($('#jcR').value), e = num($('#jcE').value), p = num($('#jcP').value);
+    if (!(r > 0) || !(e > 0) || !(p >= 0)) { toast('Valeurs invalides.'); return; }
+    Object.assign(S.jeu.config, { prixRaquette: r, economieParSeance: e, prixDefaut: p }); save(); toast('Réglages enregistrés ✓');
+  },
+  // jeu : abonnement
+  'abo-add': async () => {
+    const nTxt = $('#abN').value.trim();
+    const abo = { id: uid(), debut: $('#abD').value, fin: $('#abF').value || null, prixMensuel: num($('#abP').value), seancesIncluses: nTxt === '' ? null : Number(nTxt) };
+    const err = E.verifierAbonnement(S, abo);
+    if (err) { toast(err); return; }
+    S.jeu.abonnements.push(abo);
+    // Séances déjà saisies avec un prix dans cette période : on propose de les passer en abonnement (dans la limite du quota).
+    const couvertes = S.jeu.seances.filter(s => s.mode !== 'abonnement' && s.date >= abo.debut && (!abo.fin || s.date <= abo.fin)).sort((a, b) => -triRecent(a, b));
+    if (couvertes.length && await ask('Passer ' + (couvertes.length > 1 ? 'les ' + couvertes.length + ' séances déjà saisies' : 'la séance déjà saisie') + ' dans cette période en abonnement ?' + (abo.seancesIncluses ? ' Au-delà de ' + abo.seancesIncluses + ' par mois, elles gardent leur prix.' : ''), 'Passer en abonnement')) {
+      let n = 0;
+      couvertes.forEach(s => {
+        if (E.modeSaisie(S, s.date).mode !== 'abonnement') return;
+        s.prixAvantAbonnement = s.prix; delete s.prix; s.mode = 'abonnement'; s.abonnementId = abo.id; n++;
+      });
+      toast(plur(n, 'séance') + ' passée' + (n > 1 ? 's' : '') + ' en abonnement ✓');
+    } else toast('Période ajoutée ✓');
+    save(); rerender();
+  },
+  'abo-fin': async d => {
+    const abo = S.jeu.abonnements.find(a => a.id === d.id);
+    if (!abo) return;
+    const today = E.dayKey(new Date());
+    const fin = await demanderDate('Dernier jour de l\'abonnement :', today > abo.debut ? today : abo.debut, 'Terminer');
+    if (!fin) return;
+    const err = E.verifierAbonnement(S, Object.assign({}, abo, { fin }), abo.id);
+    if (err) { toast(err); return; }
+    const apres = S.jeu.seances.filter(s => s.abonnementId === abo.id && s.date > fin);
+    if (apres.length && !(await ask(plur(apres.length, 'séance') + ' après le ' + fmtJour(fin) + ' repasser' + (apres.length > 1 ? 'ont' : 'a') + ' au prix habituel. Continuer ?', 'Terminer'))) return;
+    apres.forEach(sortirAbonnement);
+    abo.fin = fin; save(); toast('Abonnement terminé le ' + fmtJour(fin) + ' ✓'); rerender();
+  },
+  'abo-del': async d => {
+    const abo = S.jeu.abonnements.find(a => a.id === d.id);
+    if (!abo) return;
+    const liees = S.jeu.seances.filter(s => s.abonnementId === abo.id);
+    const ok = await ask('Supprimer cette période d\'abonnement ?' + (liees.length ? ' Ses ' + plur(liees.length, 'séance') + ' repasseront à leur prix d\'avant, ou au prix habituel (' + fmtEur(S.jeu.config.prixDefaut) + ').' : ''), 'Supprimer', true);
+    if (!ok) return;
+    liees.forEach(sortirAbonnement);
+    S.jeu.abonnements = S.jeu.abonnements.filter(a => a !== abo); save(); toast('Période supprimée.'); rerender();
+  },
+  'av-del': d => ask('Retirer cette entrée de la liste ? Elle reste dans la copie de secours.', 'Retirer').then(ok => { if (ok) { S.jeu.aVerifier.splice(+d.i, 1); save(); rerender(); } }),
   // profil
   'p-set': d => { S.profil[d.k] = isNaN(+d.v) ? d.v : +d.v; save(); rerender(); },
   // données
