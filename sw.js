@@ -7,7 +7,7 @@ const VERSION = 'v7';
 const PREFIX = 'monpadel-';
 const CACHE = PREFIX + VERSION;
 const CDN_CACHE = PREFIX + 'cdn-' + VERSION;
-const PRECACHE = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
+const PRECACHE = ['./', './index.html', './data.js', './engine.js', './manifest.json', './icon-192.png', './icon-512.png'];
 
 // Requêtes que le SW ne doit JAMAIS intercepter : base temps réel, authentification.
 const BYPASS = [
