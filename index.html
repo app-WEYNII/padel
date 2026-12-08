@@ -892,7 +892,7 @@ ROUTES.matchs = function () {
 ROUTES.match = function (id) {
   if (!ui.matchDraft || ui.matchDraft._for !== id) {
     const ex = S.matchs.find(m => m.id === id);
-    ui.matchDraft = ex ? JSON.parse(JSON.stringify(ex)) : { id: null, date: E.dayKey(new Date()), duree: 90, cote: S.profil.cote === 'gauche' ? 'gauche' : 'droite', partenaire: '', adv: 'egal', score: '', resultat: 'V', causes: [], efficaces: [], ressenti: 3, commentaire: '' };
+    ui.matchDraft = ex ? JSON.parse(JSON.stringify(ex)) : { id: null, date: E.dayKey(new Date()), duree: 90, cote: S.profil.cote === 'gauche' ? 'gauche' : 'droite', partenaire: '', adv: 'egal', score: '', resultat: 'V', causes: [], efficaces: [], ressenti: 3, commentaire: '', payee: true, payeLoc: false, payePrix: S.jeu.config.prixDefaut };
     ui.matchDraft._for = id;
   }
   const m = ui.matchDraft;
@@ -907,6 +907,15 @@ ROUTES.match = function (id) {
   h += '<div class="card"><h3>Ce qui t\'a coûté des points</h3><div class="chips">' + D.CAUSES.map(c => '<button class="chip' + (m.causes.indexOf(c.id) >= 0 ? ' on' : '') + '" data-act="m-tog" data-k="causes" data-v="' + c.id + '">' + esc(c.nom) + '</button>').join('') + '</div>' +
     '<h3 style="margin-top:1rem">Tes coups efficaces</h3><div class="chips">' + Object.keys(D.SKILLS).map(c => '<button class="chip' + (m.efficaces.indexOf(c) >= 0 ? ' on' : '') + '" data-act="m-tog" data-k="efficaces" data-v="' + c + '">' + esc(sk(c)) + '</button>').join('') + '</div></div>';
   h += '<div class="card"><label class="f">Ressenti (1 → 5)</label><div class="chips">' + [1, 2, 3, 4, 5].map(n => chip('ressenti', n, String(n))).join('') + '</div><label class="f">Commentaire</label><textarea data-m="commentaire">' + esc(m.commentaire) + '</textarea></div>';
+  if (!m.id) {
+    // Proposer d'enregistrer aussi la séance payée (abonnement ou prix saisi), sans l'imposer.
+    const ms = E.modeSaisie(S, String(m.date).slice(0, 10));
+    h += '<div class="card"><label class="toggle"><span class="small"><b>Ajouter aussi la séance payée</b><br><span class="muted">' +
+      (ms.mode === 'abonnement' ? '🎫 Abonnement : ' + fmtEur(ms.coutSiAjout) + ' par séance ce cycle' : (ms.horsForfait ? 'Hors forfait : ' : '') + 'prix à saisir ci-dessous') +
+      '</span></span><span class="sw"><input type="checkbox" data-mpay="1"' + (m.payee ? ' checked' : '') + '><span></span></span></label>' +
+      (m.payee ? (ms.mode === 'abonnement' ? '' : '<label class="f" for="mPrix">Prix de la séance (€)</label><input type="number" id="mPrix" data-mprix="1" inputmode="decimal" min="0" step="0.5" value="' + esc(m.payePrix) + '">') +
+        '<label class="toggle"><span class="small">🔑 Location de raquette</span><span class="sw"><input type="checkbox" data-mloc="1"' + (m.payeLoc ? ' checked' : '') + '><span></span></span></label>' : '') + '</div>';
+  }
   h += '<button class="btn primary block" data-act="m-save">Enregistrer</button>';
   if (m.id) h += '<button class="btn danger block" style="margin-top:.6rem" data-act="m-del">Supprimer ce match</button>';
   return h;
@@ -1241,12 +1250,31 @@ const A = {
   'm-tog': d => { const a = ui.matchDraft[d.k], i = a.indexOf(d.v); if (i >= 0) a.splice(i, 1); else a.push(d.v); rerender(); },
   'm-save': () => {
     const m = Object.assign({}, ui.matchDraft); delete m._for;
+    const payee = !m.id && m.payee, loc = !!m.payeLoc, prixP = num(m.payePrix), jour = String(m.date).slice(0, 10);
+    delete m.payee; delete m.payeLoc; delete m.payePrix;
+    const ms = payee ? E.modeSaisie(S, jour) : null;
+    if (payee && ms.mode !== 'abonnement' && !(prixP >= 0)) { toast('Prix de la séance invalide.'); return; }
     m.date = new Date(m.date + (String(m.date).length === 10 ? 'T20:00:00' : '')).toISOString();
     m.duree = Math.max(0, +m.duree || 0);
     if (m.id) S.matchs = S.matchs.map(x => (x.id === m.id ? m : x)); else { m.id = uid(); S.matchs.push(m); }
-    save(); ui.matchDraft = null; toast('Match enregistré.'); go('matchs');
+    if (payee) ajouterSeancePayee(ms.mode === 'abonnement' ? { date: jour, location: loc, mode: 'abonnement', abonnementId: ms.abo.id } : { date: jour, location: loc, mode: 'seance', prix: prixP }, { matchId: m.id });
+    save(); ui.matchDraft = null; toast(payee ? 'Match et séance payée enregistrés.' : 'Match enregistré.'); go('matchs');
   },
-  'm-del': () => ask('Supprimer ce match ?', 'Supprimer', true).then(ok => { if (ok) { S.matchs = S.matchs.filter(x => x.id !== ui.matchDraft.id); save(); ui.matchDraft = null; go('matchs'); } }),
+  'm-del': async () => {
+    const id = ui.matchDraft.id, liee = S.jeu.seances.find(s => s.matchId === id);
+    let choix;
+    if (liee) choix = await choose('Supprimer ce match ? Une séance payée du ' + fmtJour(liee.date) + ' lui est liée.', [
+      { label: 'Supprimer le match et sa séance payée', value: 'tout', cls: 'danger' },
+      { label: 'Supprimer seulement le match', value: 'match', cls: '' },
+      { label: 'Annuler', value: null, cls: 'ghost' }
+    ]);
+    else choix = (await ask('Supprimer ce match ?', 'Supprimer', true)) ? 'match' : null;
+    if (!choix) return;
+    S.matchs = S.matchs.filter(x => x.id !== id);
+    if (choix === 'tout') S.jeu.seances = S.jeu.seances.filter(s => s !== liee);
+    else if (liee) delete liee.matchId;
+    save(); ui.matchDraft = null; go('matchs');
+  },
   'ses-del': d => ask('Supprimer cette séance de l\'historique ?', 'Supprimer', true).then(ok => { if (ok) { S.sessions = S.sessions.filter(s => s.id !== d.id); save(); rerender(); } }),
   // coach
   'coach-ex': d => { coachAsk(d.v); rerender(); window.scrollTo(0, document.body.scrollHeight); },
@@ -1365,6 +1393,7 @@ document.addEventListener('input', e => {
   else if (ds.fin) { const [k, f] = ds.fin.split('.'); ui.fin.items[+k][f] = t.value === '' ? null : +t.value; }
   else if (ds.fintxt) ui.fin.commentaire = t.value;
   else if (ds.m) ui.matchDraft[ds.m] = ds.m === 'duree' ? +t.value : t.value;
+  else if (ds.mprix) ui.matchDraft.payePrix = t.value;
   else if (ds.p) { S.profil[ds.p] = t.value; save(); }
 });
 document.addEventListener('change', e => {
@@ -1382,6 +1411,9 @@ document.addEventListener('change', e => {
   else if (ds.psel) { S.profil[ds.psel] = t.value; save(); }
   else if (ds.pmat) { S.profil.materiel = S.profil.materiel || {}; S.profil.materiel[ds.pmat] = t.checked; save(); }
   else if (ds.reg) { S.reglages[ds.reg] = t.checked; save(); }
+  else if (ds.mpay) { ui.matchDraft.payee = t.checked; rerender(); }
+  else if (ds.mloc) ui.matchDraft.payeLoc = t.checked;
+  else if (ds.m === 'date' && ui.matchDraft && !ui.matchDraft.id) rerender(); // abonnement ou prix selon la date
 });
 // Formats acceptés : sauvegarde de cette app (version 1 ou 2) et ancien export MonPadel ({ version, config, sessions }).
 function importData(text) {
